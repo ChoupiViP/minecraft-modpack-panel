@@ -120,7 +120,8 @@ if ($env:PANEL_LOCAL_INSTALL -eq '1') {
 Step (T 'Installation des dépendances (npm)' 'Installing dependencies (npm)')
 Push-Location $Dir
 try {
-  & npm ci --omit=dev --no-audit --no-fund | Out-Host
+  # npm.cmd et pas npm : le script npm.ps1 lit mal ses arguments quand il est appelé avec « & » (« Unknown command: pm »)
+  & npm.cmd ci --omit=dev --no-audit --no-fund | Out-Host
   if ($LASTEXITCODE -ne 0) { throw (T 'npm ci a échoué.' 'npm ci failed.') }
 } finally {
   Pop-Location
