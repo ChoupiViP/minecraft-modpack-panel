@@ -2,6 +2,7 @@ import './setup.js';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import * as botlink from '../src/botlink.js';
+import * as users from '../src/users.js';
 
 test('clé du bot : générée une fois, vérifiée en temps constant, régénérable', () => {
   const secret = botlink.ensureSecret();
@@ -82,13 +83,13 @@ test('adresses : tunnel Cloudflare et validation', async () => {
   await botlink.updateLink({ url: 'https://mon-bot.onrender.com/' }, 8080);
   assert.equal(botlink.linkSettings().url, 'https://mon-bot.onrender.com');
   await assert.rejects(botlink.updateLink({ url: 'ftp://x' }, 8080), (e) => e.code === 'bot_url_invalid');
-  delete process.env.PANEL_PASSWORD;
+  // Pas encore de compte propriétaire : le tunnel est refusé
   await assert.rejects(botlink.updateLink({ tunnel: true }, 8080), (e) => e.code === 'tunnel_needs_password');
   botlink.stopBotLink();
 });
 
 test('tunnel nommé : token validé, masqué, adresse publique obligatoire', async () => {
-  process.env.PANEL_PASSWORD = 'test';
+  users.createOwner('proprio', 'motdepasse-solide');
   const token = 'eyJhIjoi' + 'A'.repeat(120) + 'In0=';
   await assert.rejects(botlink.updateLink({ tunnelToken: 'abc' }, 8080), (e) => e.code === 'tunnel_token_invalid');
   // Commande complète copiée depuis Cloudflare : seul le token est gardé
@@ -102,5 +103,4 @@ test('tunnel nommé : token validé, masqué, adresse publique obligatoire', asy
   await botlink.updateLink({ tunnelToken: '' }, 8080);
   assert.equal(botlink.linkSettings().tunnelToken, '');
   botlink.stopBotLink();
-  delete process.env.PANEL_PASSWORD;
 });

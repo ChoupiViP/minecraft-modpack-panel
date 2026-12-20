@@ -193,3 +193,14 @@ label.btn.disabled { opacity: .45; cursor: not-allowed; }
 }
 
 .err { color: var(--danger); }
+
+/* Comptes : écran de connexion, utilisateurs */
+body.auth .sidebar { display: none; }
+.auth-box { max-width: 380px; margin: 8vh auto 0; }
+.auth-box h1 { margin-bottom: 6px; }
+.sidebar-user { display: flex; gap: 6px; align-items: center; }
+.sidebar-user > .btn:first-child { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; text-align: left; }
+.perm-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(230px, 1fr)); gap: 4px 14px; margin: 6px 0 10px; }
+.user-list { display: flex; flex-direction: column; gap: 10px; }
+.user-row { background: var(--panel); border: 1px solid var(--border); border-radius: var(--radius); padding: 12px 14px; }
+.invite-link { width: 100%; font-family: ui-monospace, Consolas, monospace; font-size: 12px; }

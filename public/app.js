@@ -6,8 +6,13 @@ const main = $('#main');
 
 const state = {
   servers: new Map(),
-  view: null, // { name: 'server'|'new'|'settings'|'home', id?, tab? }
+  view: null, // { name: 'server'|'new'|'settings'|'users'|'home', id?, tab? }
+  me: null, // compte connecté
 };
+
+// ---------- Droits du compte connecté ----------
+const can = (perm) => Boolean(state.me && (state.me.role === 'owner' || state.me.permissions.includes(perm)));
+const isOwner = () => state.me?.role === 'owner';
 
 // ---------- Utilitaires ----------
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
@@ -28,6 +33,11 @@ async function api(path, { method = 'GET', body, text } = {}) {
   });
   const ct = res.headers.get('content-type') || '';
   const data = ct.includes('json') ? await res.json() : await res.text();
+  if (res.status === 401 && data?.code === 'auth_required' && state.me) {
+    // Session expirée ou compte supprimé : retour à l'écran de connexion
+    state.me = null;
+    renderAuth('login');
+  }
   if (!res.ok) throw Object.assign(new Error(data?.error || data || `HTTP ${res.status}`), { code: data?.code });
   return data;
 }
@@ -60,7 +70,8 @@ async function changeLang(l) {
     /* stockage indisponible */
   }
   // La langue du panel s'applique aussi aux messages du serveur (logs, erreurs)
-  api('/settings', { method: 'PUT', body: { language: l } }).catch(() => {});
+  if (can('panel')) api('/settings', { method: 'PUT', body: { language: l } }).catch(() => {});
+  if (!state.me) return renderAuth(authMode);
   renderChrome();
   renderSidebar();
   render();
@@ -78,7 +89,7 @@ function navigate(view) {
 function viewFromHash() {
   const [, name, id, tab] = location.hash.split('/');
   if (name === 'server' && id) return { name, id, tab: tab || 'console' };
-  if (name === 'new' || name === 'settings') return { name };
+  if (['new', 'settings', 'users'].includes(name)) return { name };
   return { name: 'home' };
 }
 
@@ -90,7 +101,14 @@ document.addEventListener('click', (e) => {
 // ---------- Barre latérale ----------
 function renderChrome() {
   $('#nav-new').textContent = t('nav.new');
+  $('#nav-new').classList.toggle('hidden', !can('create'));
   $('#nav-settings').textContent = t('nav.settings');
+  $('#nav-settings').classList.toggle('hidden', !can('panel'));
+  $('#sidebar-user').innerHTML = state.me
+    ? `<button class="btn ghost" data-nav="users" title="${esc(isOwner() ? t('nav.users') : t('nav.account'))}">${isOwner() ? '👥' : '👤'} ${esc(state.me.username)}</button>
+       <button class="btn ghost" id="logout" title="${esc(t('auth.logout'))}">⏻</button>`
+    : '';
+  $('#logout')?.addEventListener('click', logout);
   $('#lang-switch').innerHTML = Object.keys(LANGS)
     .map((l) => `<button class="lang-btn ${l === getLang() ? 'active' : ''}" data-lang="${l}" title="${esc(LANGS[l])}">${l.toUpperCase()}</button>`)
     .join('');
@@ -124,16 +142,19 @@ async function refreshServers() {
 // ---------- Rendu principal ----------
 function render() {
   const v = state.view;
-  if (v.name === 'settings') return renderSettings();
-  if (v.name === 'new') return renderNew();
+  if (v.name === 'settings' && can('panel')) return renderSettings();
+  if (v.name === 'new' && can('create')) return renderNew();
+  if (v.name === 'users') return renderUsers();
   if (v.name === 'server' && state.servers.has(v.id)) return renderServer();
   main.innerHTML = `
     <h1>${t('home.title')}</h1>
     <p class="muted">${t('home.text')}</p>
     <div class="row" style="margin-top:20px">
-      <button class="btn primary" data-nav="new">${t('nav.new')}</button>
-      <button class="btn" data-nav="settings">${t('nav.settings')}</button>
-    </div>`;
+      ${can('create') ? `<button class="btn primary" data-nav="new">${t('nav.new')}</button>` : ''}
+      ${can('panel') ? `<button class="btn" data-nav="settings">${t('nav.settings')}</button>` : ''}
+      ${isOwner() ? `<button class="btn" data-nav="users">${t('nav.users')}</button>` : ''}
+    </div>
+    ${!can('create') && !state.servers.size ? `<p class="muted small" style="margin-top:20px">${t('home.noAccess')}</p>` : ''}`;
 }
 
 // ---------- Paramètres ----------
@@ -241,8 +262,8 @@ async function renderBotCard(data) {
           <button type="button" class="btn" id="bot-regen">${t('bot.regenerate')}</button></div>
         <span class="small muted">${t('bot.secretHelp')}</span>
       </div>
-      <label class="check"><input type="checkbox" name="tunnel" ${b.tunnel ? 'checked' : ''} ${b.hasPassword ? '' : 'disabled'}> ${t('bot.tunnel')}</label>
-      <span class="small muted" style="display:block;margin-bottom:14px">${b.hasPassword ? t('bot.tunnelHelp') : `<span class="err">${t('bot.needPassword')}</span>`}</span>
+      <label class="check"><input type="checkbox" name="tunnel" ${b.tunnel ? 'checked' : ''} ${b.hasAccounts ? '' : 'disabled'}> ${t('bot.tunnel')}</label>
+      <span class="small muted" style="display:block;margin-bottom:14px">${b.hasAccounts ? t('bot.tunnelHelp') : `<span class="err">${t('bot.needPassword')}</span>`}</span>
       <label class="field"><span>${t('bot.publicUrl')}</span>
         <input name="publicUrl" value="${esc(b.publicUrl)}" placeholder="https://panel.mondomaine.fr" autocomplete="off">
         <span class="small muted">${t('bot.publicUrlHelp')}</span>
@@ -263,7 +284,7 @@ async function renderBotCard(data) {
     e.preventDefault();
     const f = e.target;
     const body = { url: f.url.value, publicUrl: f.publicUrl.value, tunnelToken: f.tunnelToken.value };
-    if (b.hasPassword) body.tunnel = f.tunnel.checked;
+    if (b.hasAccounts) body.tunnel = f.tunnel.checked;
     let res;
     const ok = await act(async () => (res = await api('/bot', { method: 'PUT', body })), t('settings.saved'));
     if (ok) renderBotCard(res);
@@ -497,7 +518,9 @@ async function renderPackSetup(modId, packName) {
 function renderServer() {
   const s = state.servers.get(state.view.id);
   const tab = state.view.tab || 'console';
-  const tabs = ['console', 'players', 'perf', 'mods', 'files', 'schedules', 'settings', 'backups'];
+  const tabs = ['console', 'players', 'perf', 'mods', 'files', 'schedules', 'settings', 'backups'].filter(
+    (k) => (k !== 'files' || can('files')) && (k !== 'settings' || can('config') || can('delete')),
+  );
   main.innerHTML = `
     <div class="server-head">
       <div style="flex:1;min-width:260px">
@@ -511,7 +534,7 @@ function renderServer() {
     <div id="alerts"></div>
     <div class="tabs">${tabs
       .map((k) => `<button class="tab ${k === tab ? 'active' : ''}" data-tab="${k}">${t('tabs.' + k)}</button>`)
-      .join('')}<button class="tab ${tab === 'properties' ? 'active' : ''}" data-tab="properties">server.properties</button></div>
+      .join('')}${can('files') ? `<button class="tab ${tab === 'properties' ? 'active' : ''}" data-tab="properties">server.properties</button>` : ''}</div>
     <div id="tab-content"></div>`;
   main.querySelectorAll('.tab').forEach((b) =>
     b.addEventListener('click', () => navigate({ name: 'server', id: s.id, tab: b.dataset.tab })),
@@ -529,7 +552,7 @@ function renderServer() {
     backups: tabBackups,
     properties: tabProperties,
   };
-  (tabFn[tab] || tabConsole)(s);
+  (tabs.includes(tab) || (tab === 'properties' && can('files')) ? tabFn[tab] : tabConsole)(s);
 }
 
 function renderStatus() {
@@ -546,6 +569,10 @@ function renderStatus() {
   const on = ['starting', 'running'].includes(st);
   const busy = ['installing', 'stopping', 'restoring'].includes(st);
   const ctrl = $('#controls');
+  if (!can('control')) {
+    ctrl.innerHTML = '';
+    return;
+  }
   ctrl.innerHTML = `
     <button class="btn primary" data-a="start" ${on || busy || !s.installed ? 'disabled' : ''}>${t('ctrl.start')}</button>
     <button class="btn" data-a="restart" ${!on ? 'disabled' : ''}>${t('ctrl.restart')}</button>
@@ -620,7 +647,7 @@ function appendLine(el, line) {
 async function tabConsole(s) {
   $('#tab-content').innerHTML = `
     <div class="console" id="console"></div>
-    <form class="console-input" id="cmd-form">
+    <form class="console-input ${can('console') ? '' : 'hidden'}" id="cmd-form">
       <input name="command" placeholder="${esc(t('console.placeholder'))}" autocomplete="off">
       <button class="btn">${t('console.send')}</button>
     </form>`;
@@ -1305,9 +1332,9 @@ async function tabSettings(s) {
         <label class="field"><span>${t('srv.abKeep')}</span><input name="abKeep" type="number" min="1" value="${esc(s.autoBackup?.keep)}"></label>
       </div>
       <div class="row">
-        <button class="btn primary">${t('common.save')}</button>
+        ${can('config') ? `<button class="btn primary">${t('common.save')}</button>` : ''}
         <span class="spacer"></span>
-        <button type="button" class="btn danger" id="delete-srv">${t('srv.delete')}</button>
+        ${can('delete') ? `<button type="button" class="btn danger" id="delete-srv">${t('srv.delete')}</button>` : ''}
       </div>
       <p class="small muted" style="margin-top:20px">${t('srv.folder')} <code>${esc(s.dir)}</code><br>${t('srv.applyNext')}</p>
     </form>`;
@@ -1336,7 +1363,7 @@ async function tabSettings(s) {
       navigate({ name: 'server', id: s.id, tab: 'settings' });
     }
   });
-  $('#delete-srv').addEventListener('click', async () => {
+  $('#delete-srv')?.addEventListener('click', async () => {
     if (!confirm(t('srv.deleteConfirm', { name: s.name }))) return;
     const withBackups = confirm(t('srv.deleteBackups'));
     const ok = await act(() => api(`/servers/${s.id}?backups=${withBackups ? 1 : 0}`, { method: 'DELETE' }), t('srv.deleted'));
@@ -1406,8 +1433,10 @@ async function tabProperties(s) {
 }
 
 // ---------- WebSocket temps réel ----------
+let ws = null;
 function connectWs() {
-  const ws = new WebSocket(`${location.protocol === 'https:' ? 'wss' : 'ws'}://${location.host}/ws`);
+  if (ws && ws.readyState <= 1) return;
+  ws = new WebSocket(`${location.protocol === 'https:' ? 'wss' : 'ws'}://${location.host}/ws`);
   ws.onmessage = (ev) => {
     const msg = JSON.parse(ev.data);
     const viewing = state.view?.name === 'server' && state.view.id === msg.id;
@@ -1449,33 +1478,276 @@ function connectWs() {
   };
   ws.onclose = () =>
     setTimeout(() => {
+      if (!state.me) return; // déconnecté : pas de reconnexion
       refreshServers().catch(() => {});
       connectWs();
     }, 2000);
 }
 
+// ---------- Connexion, premier lancement, invitation ----------
+let authMode = 'login';
+let authStatus = null;
+
+function inviteToken() {
+  const [, name, token] = location.hash.split('/');
+  return name === 'invite' && token ? token : null;
+}
+
+async function renderAuth(mode) {
+  authMode = mode;
+  document.body.classList.add('auth');
+  const token = inviteToken();
+  let invite = null;
+  if (mode === 'invite') {
+    invite = await api(`/auth/invite/${encodeURIComponent(token)}`).catch((e) => ({ error: e.message }));
+  }
+  const langs = `<div class="lang-switch" style="display:inline-flex">${Object.keys(LANGS)
+    .map((l) => `<button type="button" class="lang-btn ${l === getLang() ? 'active' : ''}" data-lang="${l}">${l.toUpperCase()}</button>`)
+    .join('')}</div>`;
+  const field = (name, label, type = 'text', extra = '') =>
+    `<label class="field"><span>${label}</span><input name="${name}" type="${type}" required ${extra}></label>`;
+  const title = { setup: t('auth.setupTitle'), login: t('auth.loginTitle'), invite: t('auth.inviteTitle') }[mode];
+  const help = { setup: t('auth.setupHelp'), login: '', invite: t('auth.inviteHelp') }[mode];
+  let body;
+  if (mode === 'setup' && !authStatus.setupAllowed) {
+    body = `<div class="warn-box">${t('auth.setupLocalOnly')}</div>`;
+  } else if (mode === 'invite' && invite.error) {
+    body = `<div class="err-box">${esc(invite.error)}</div><button type="button" class="btn" id="to-login">${t('auth.toLogin')}</button>`;
+  } else {
+    body = `<form class="form" id="auth-form">
+      ${field('username', t('auth.username'), 'text', 'autocomplete="username" minlength="3" maxlength="32" autofocus')}
+      ${field('password', t('auth.password'), 'password', `autocomplete="${mode === 'login' ? 'current-password' : 'new-password'}" ${mode === 'login' ? '' : 'minlength="8"'}`)}
+      ${mode !== 'login' ? field('password2', t('auth.passwordConfirm'), 'password', 'autocomplete="new-password" minlength="8"') : ''}
+      ${mode === 'setup' && authStatus.setupNeedsCode ? field('code', t('auth.setupCode'), 'password', 'autocomplete="off"') + `<p class="small muted" style="margin-top:-6px">${t('auth.setupCodeHelp')}</p>` : ''}
+      <button class="btn primary">${{ setup: t('auth.setupSubmit'), login: t('auth.loginSubmit'), invite: t('auth.inviteSubmit') }[mode]}</button>
+    </form>`;
+  }
+  main.innerHTML = `<div class="auth-box">
+    <div class="row"><div class="brand">⛏ Modpack Panel</div><span class="spacer"></span>${langs}</div>
+    <h1>${title}</h1>${help ? `<p class="muted">${help}</p>` : ''}${body}</div>`;
+  main.querySelectorAll('[data-lang]').forEach((b) => b.addEventListener('click', () => b.dataset.lang !== getLang() && changeLang(b.dataset.lang)));
+  $('#to-login')?.addEventListener('click', () => {
+    history.replaceState(null, '', '#/');
+    renderAuth('login');
+  });
+  $('#auth-form')?.addEventListener('submit', async (e) => {
+    e.preventDefault();
+    const f = Object.fromEntries(new FormData(e.target));
+    if (mode !== 'login' && f.password !== f.password2) return toast(t('auth.passwordMismatch'), true);
+    const path = { setup: '/auth/setup', login: '/auth/login', invite: '/auth/register' }[mode];
+    const res = await act(() => api(path, { method: 'POST', body: { ...f, token } }));
+    if (!res) return;
+    if (mode === 'invite') history.replaceState(null, '', '#/');
+    await enterPanel(res.user);
+  });
+}
+
+async function logout() {
+  await api('/auth/logout', { method: 'POST' }).catch(() => {});
+  state.me = null;
+  ws?.close();
+  renderAuth('login');
+}
+
+let started = false;
+async function enterPanel(user) {
+  state.me = user;
+  document.body.classList.remove('auth');
+  // Premier lancement : le backend adopte la langue choisie
+  if (can('panel') && !authStatus?.language) api('/settings', { method: 'PUT', body: { language: getLang() } }).catch(() => {});
+  renderChrome();
+  await refreshServers().catch((e) => toast(e.message, true));
+  navigate(viewFromHash());
+  connectWs();
+  if (!started) {
+    started = true;
+    window.addEventListener('hashchange', () => {
+      if (!state.me) return;
+      const v = viewFromHash();
+      if (JSON.stringify(v) !== JSON.stringify(state.view)) navigate(v);
+    });
+  }
+}
+
+// ---------- Utilisateurs ----------
+const permLabel = (p) => t('perm.' + p);
+
+function permCheckboxes(perms, prefix) {
+  return `<div class="perm-grid">${usersView.permissions
+    .map((p) => `<label class="check" title="${esc(t('permHelp.' + p))}"><input type="checkbox" data-${prefix}-perm="${p}" ${perms.includes(p) ? 'checked' : ''}> ${permLabel(p)}</label>`)
+    .join('')}</div>`;
+}
+
+function serverCheckboxes(servers, prefix) {
+  const all = servers === '*';
+  return `<label class="check"><input type="checkbox" data-${prefix}-all ${all ? 'checked' : ''}> ${t('users.allServers')}</label>
+    <div class="perm-grid ${all ? 'hidden' : ''}" data-${prefix}-list>${[...state.servers.values()]
+      .map((s) => `<label class="check"><input type="checkbox" data-${prefix}-srv="${esc(s.id)}" ${!all && servers.includes(s.id) ? 'checked' : ''}> ${esc(s.name)}</label>`)
+      .join('') || `<span class="small muted">${t('nav.noServers')}</span>`}</div>`;
+}
+
+function readAccess(root, prefix) {
+  const permissions = [...root.querySelectorAll(`[data-${prefix}-perm]`)].filter((c) => c.checked).map((c) => c.getAttribute(`data-${prefix}-perm`));
+  const all = root.querySelector(`[data-${prefix}-all]`).checked;
+  const servers = all ? '*' : [...root.querySelectorAll(`[data-${prefix}-srv]`)].filter((c) => c.checked).map((c) => c.getAttribute(`data-${prefix}-srv`));
+  return { permissions, servers };
+}
+
+function bindAccess(root, prefix) {
+  const allBox = root.querySelector(`[data-${prefix}-all]`);
+  allBox.addEventListener('change', () => root.querySelector(`[data-${prefix}-list]`).classList.toggle('hidden', allBox.checked));
+  root.querySelectorAll('[data-preset]').forEach((b) =>
+    b.addEventListener('click', () => {
+      const perms = usersView.presets[b.dataset.preset];
+      root.querySelectorAll(`[data-${prefix}-perm]`).forEach((c) => (c.checked = perms.includes(c.getAttribute(`data-${prefix}-perm`))));
+    }),
+  );
+}
+
+const presetButtons = () =>
+  `<div class="row small" style="margin-top:6px"><span class="muted">${t('users.presets')}</span>${Object.keys(usersView.presets)
+    .map((k) => `<button type="button" class="btn ghost small" data-preset="${k}">${t('preset.' + k)}</button>`)
+    .join('')}</div>`;
+
+const usersView = { permissions: [], presets: {}, editing: null, lastInvite: null };
+const inviteUrl = (token) => `${location.origin}${location.pathname}#/invite/${token}`;
+
+function accessSummary(u) {
+  const perms = u.permissions.length ? u.permissions.map(permLabel).join(', ') : t('users.viewOnly');
+  const servers = u.servers === '*' ? t('users.allServers') : u.servers.map((id) => state.servers.get(id)?.name || id).join(', ') || t('users.noServer');
+  return `<div class="small muted">${t('users.rights')} ${esc(perms)}</div><div class="small muted">${t('users.servers')} ${esc(servers)}</div>`;
+}
+
+async function renderUsers() {
+  const accountCard = `<h2>${t('users.myAccount')}</h2>
+    <form class="card form" id="pw-form">
+      <p class="muted small" style="margin-top:0">${t('users.signedInAs', { name: esc(state.me.username) })} · ${isOwner() ? t('users.owner') : t('users.member')}</p>
+      ${isOwner() ? '' : accessSummary(state.me)}
+      <label class="field"><span>${t('users.currentPassword')}</span><input name="current" type="password" required autocomplete="current-password"></label>
+      <label class="field"><span>${t('users.newPassword')}</span><input name="password" type="password" required minlength="8" autocomplete="new-password"></label>
+      <div class="row"><button class="btn primary">${t('users.changePassword')}</button><span class="spacer"></span><button type="button" class="btn" id="logout2">${t('auth.logout')}</button></div>
+    </form>`;
+  if (!isOwner()) {
+    main.innerHTML = `<h1>${t('nav.account')}</h1>${accountCard}`;
+    return bindAccountCard();
+  }
+  main.innerHTML = `<h1>${t('nav.users')}</h1><p class="muted">${t('common.loading')}</p>`;
+  const data = await api('/users');
+  if (state.view.name !== 'users') return;
+  Object.assign(usersView, { permissions: data.permissions, presets: data.presets });
+  const members = data.users.filter((u) => u.role !== 'owner');
+  main.innerHTML = `<h1>${t('nav.users')}</h1>
+    <p class="muted">${t('users.help')}</p>
+    <h2>${t('users.invite')}</h2>
+    <div class="card form" id="invite-card" style="max-width:720px">
+      <p class="muted small" style="margin-top:0">${t('users.inviteHelp')}</p>
+      <b>${t('users.rights')}</b>${presetButtons()}${permCheckboxes(data.presets.moderator, 'inv')}
+      <b>${t('users.servers')}</b>${serverCheckboxes('*', 'inv')}
+      <div class="row" style="margin-top:12px"><button class="btn primary" id="inv-create">${t('users.createInvite')}</button></div>
+      ${usersView.lastInvite ? `<div style="margin-top:12px"><label class="field"><span>${t('users.inviteLink')}</span>
+        <input class="invite-link" readonly value="${esc(inviteUrl(usersView.lastInvite))}"></label>
+        <div class="row"><button class="btn" id="inv-copy">${t('bot.copy')}</button><span class="small muted">${t('users.inviteLinkHelp')}</span></div></div>` : ''}
+    </div>
+    ${data.invites.length ? `<h2>${t('users.pendingInvites')}</h2><div class="user-list" style="max-width:720px">${data.invites
+      .map((i) => `<div class="user-row row"><div style="flex:1;min-width:200px">${accessSummary(i)}
+        <div class="small muted">${t('users.expires', { date: fmtDate(i.expiresAt) })}</div></div>
+        <button class="btn" data-copy-inv="${esc(i.token)}">${t('bot.copy')}</button>
+        <button class="btn danger" data-revoke="${esc(i.token)}">${t('users.revoke')}</button></div>`)
+      .join('')}</div>` : ''}
+    <h2>${t('users.members')}</h2>
+    <div class="user-list" style="max-width:720px">${members
+      .map((u) =>
+        usersView.editing === u.id
+          ? `<div class="user-row" id="edit-user"><b>${esc(u.username)}</b>
+              <div style="margin-top:8px"><b class="small">${t('users.rights')}</b>${presetButtons()}${permCheckboxes(u.permissions, 'ed')}
+              <b class="small">${t('users.servers')}</b>${serverCheckboxes(u.servers, 'ed')}</div>
+              <div class="row" style="margin-top:10px"><button class="btn primary" id="ed-save">${t('common.save')}</button><button class="btn" id="ed-cancel">${t('users.cancel')}</button></div></div>`
+          : `<div class="user-row row"><div style="flex:1;min-width:200px"><b>${esc(u.username)}</b>${accessSummary(u)}</div>
+              <button class="btn" data-edit="${esc(u.id)}">${t('users.edit')}</button>
+              <button class="btn" data-reset="${esc(u.id)}">${t('users.resetPassword')}</button>
+              <button class="btn danger" data-del="${esc(u.id)}" data-name="${esc(u.username)}">${t('common.delete')}</button></div>`,
+      )
+      .join('') || `<p class="muted small">${t('users.noMembers')}</p>`}</div>
+    ${accountCard}`;
+  bindAccountCard();
+
+  const inv = $('#invite-card');
+  bindAccess(inv, 'inv');
+  $('#inv-create').addEventListener('click', async () => {
+    const res = await act(() => api('/invites', { method: 'POST', body: readAccess(inv, 'inv') }));
+    if (!res) return;
+    usersView.lastInvite = res.token;
+    await renderUsers();
+    $('.invite-link')?.select();
+  });
+  const copy = async (token) => {
+    await navigator.clipboard?.writeText(inviteUrl(token)).catch(() => {});
+    toast(t('users.linkCopied'));
+  };
+  $('#inv-copy')?.addEventListener('click', () => copy(usersView.lastInvite));
+  main.querySelectorAll('[data-copy-inv]').forEach((b) => b.addEventListener('click', () => copy(b.dataset.copyInv)));
+  main.querySelectorAll('[data-revoke]').forEach((b) =>
+    b.addEventListener('click', async () => {
+      if (usersView.lastInvite === b.dataset.revoke) usersView.lastInvite = null;
+      if (await act(() => api(`/invites/${encodeURIComponent(b.dataset.revoke)}`, { method: 'DELETE' }))) renderUsers();
+    }),
+  );
+  main.querySelectorAll('[data-edit]').forEach((b) =>
+    b.addEventListener('click', () => {
+      usersView.editing = b.dataset.edit;
+      renderUsers();
+    }),
+  );
+  const ed = $('#edit-user');
+  if (ed) {
+    bindAccess(ed, 'ed');
+    $('#ed-cancel').addEventListener('click', () => {
+      usersView.editing = null;
+      renderUsers();
+    });
+    $('#ed-save').addEventListener('click', async () => {
+      const ok = await act(() => api(`/users/${usersView.editing}`, { method: 'PATCH', body: readAccess(ed, 'ed') }), t('users.saved'));
+      if (ok) {
+        usersView.editing = null;
+        renderUsers();
+      }
+    });
+  }
+  main.querySelectorAll('[data-reset]').forEach((b) =>
+    b.addEventListener('click', async () => {
+      const password = prompt(t('users.resetPrompt'));
+      if (password) await act(() => api(`/users/${b.dataset.reset}/password`, { method: 'PUT', body: { password } }), t('users.passwordChanged'));
+    }),
+  );
+  main.querySelectorAll('[data-del]').forEach((b) =>
+    b.addEventListener('click', async () => {
+      if (!confirm(t('users.deleteConfirm', { name: b.dataset.name }))) return;
+      if (await act(() => api(`/users/${b.dataset.del}`, { method: 'DELETE' }), t('users.deleted'))) renderUsers();
+    }),
+  );
+}
+
+function bindAccountCard() {
+  $('#logout2').addEventListener('click', logout);
+  $('#pw-form').addEventListener('submit', async (e) => {
+    e.preventDefault();
+    const body = Object.fromEntries(new FormData(e.target));
+    if (await act(() => api('/auth/password', { method: 'PUT', body }), t('users.passwordChanged'))) e.target.reset();
+  });
+}
+
 // ---------- Initialisation ----------
-async function initLang() {
+async function boot() {
   let saved = null;
   try {
     saved = localStorage.getItem('lang');
   } catch {
     /* stockage indisponible */
   }
-  const settings = await api('/settings').catch(() => ({}));
-  const l = saved || settings.language || browserLang();
-  setLang(l);
-  // Premier lancement : le backend adopte la langue détectée
-  if (!settings.language) api('/settings', { method: 'PUT', body: { language: l } }).catch(() => {});
+  authStatus = await api('/auth/status');
+  setLang(saved || authStatus.language || browserLang());
+  if (authStatus.user) return enterPanel(authStatus.user);
+  renderAuth(authStatus.setup ? 'setup' : inviteToken() ? 'invite' : 'login');
 }
 
-window.addEventListener('hashchange', () => {
-  const v = viewFromHash();
-  if (JSON.stringify(v) !== JSON.stringify(state.view)) navigate(v);
-});
-
-await initLang();
-renderChrome();
-await refreshServers().catch((e) => toast(e.message, true));
-navigate(viewFromHash());
-connectWs();
+await boot();

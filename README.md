@@ -21,6 +21,8 @@ A lightweight, self-hosted web panel to create and manage **modded Minecraft ser
 - **Crash reports**: when a server crashes, the panel shows the cause, the suspected mods and the missing dependencies, with a link to the full report.
 - **Discord notifications** (webhook): server online/stopped, crash with suspected mods, players joining/leaving, failed backups.
 - **Discord bot** ([minecraft-modpack-panel-bot](https://github.com/ChoupiViP/minecraft-modpack-panel-bot)): live status message, `/start`, `/stop`, remote console and Minecraft ↔ Discord chat. The panel gives it a limited-access key and can open a free Cloudflare tunnel so the bot can be hosted elsewhere (e.g. Render).
+- **Accounts and permissions**: invite other managers with a link and choose, server by server, what each one can do.
+- **Easy Windows install**: one PowerShell line (or a double-click) installs Node.js, the panel and a Desktop shortcut.
 - **Start with Windows**: the panel can start itself at login (no window), and each server can start automatically with the panel.
 - **Multiple servers** side by side, each on its own port.
 - **Backups**: manual or scheduled. Saving is paused (`save-off` / `save-all`) during the copy. Old backups are rotated out, and backups can be downloaded or restored.
@@ -39,11 +41,25 @@ A lightweight, self-hosted web panel to create and manage **modded Minecraft ser
 
 ## Requirements
 
-- [Node.js](https://nodejs.org/) 20 or newer
+- [Node.js](https://nodejs.org/) 20 or newer (installed automatically by the Windows installer)
 - A free **CurseForge API key**: <https://console.curseforge.com/> → *API Keys*
 - Windows, Linux or macOS. Java is downloaded automatically if needed.
 
-## Getting started
+## Windows install (easiest)
+
+Open **PowerShell** and paste this line:
+
+```powershell
+irm https://raw.githubusercontent.com/ChoupiViP/minecraft-modpack-panel/main/install.ps1 | iex
+```
+
+The script installs Node.js if needed (with winget, otherwise the official installer), downloads the panel to `%LOCALAPPDATA%\MinecraftModpackPanel`, installs the dependencies and creates a **Minecraft Modpack Panel** shortcut on the Desktop and in the Start menu. It also asks whether other devices on your network may reach the panel.
+
+Already downloaded the folder (ZIP or `git clone`)? Double-click **`install-windows.cmd`**: same thing, in place.
+
+Then double-click the shortcut: the page opens in your browser. To **update**, just run the setup again (your servers, backups and accounts in `data/` are kept).
+
+## Getting started (Linux, macOS or manual install)
 
 ```bash
 git clone https://github.com/ChoupiViP/minecraft-modpack-panel.git
@@ -54,40 +70,54 @@ npm start
 
 Then open <http://localhost:8080>:
 
-1. **Settings**: paste your CurseForge API key.
-2. **New server**: search for a modpack, pick a version, accept the EULA and click **Create and install**.
-3. When the installation is finished, click **Start**.
+1. **First launch**: create the **owner** account (username + password).
+2. **Settings**: paste your CurseForge API key.
+3. **New server**: search for a modpack, pick a version, accept the EULA and click **Create and install**.
+4. When the installation is finished, click **Start**.
+
+## Several managers
+
+The panel always asks you to sign in. The first account is the **owner**: only the owner manages accounts, in **👥 Users**.
+
+- **Invite someone**: choose their permissions and servers, then send them the invitation link. They pick their own password. The link works once and expires after 7 days.
+- **Permissions** (combinable, with Viewer / Moderator / Manager / Administrator presets): start/stop, send commands, manage players, mods, files, scheduled tasks, backups, server settings, create or delete servers, panel settings.
+- **Servers**: all of them (including future ones) or only some. An account does not even see servers it has no access to.
+- The owner can change permissions at any time (immediate effect), set a new password for an account or delete it (it is signed out right away).
+- Passwords are hashed (scrypt); after 10 failed attempts, sign-in is blocked for 15 minutes.
 
 ## Access from your phone or another computer
 
-By default the panel only listens on `127.0.0.1`. To reach it from your local network, **set a password**. The panel can run executables, so never expose it without one.
+By default the panel only listens on `127.0.0.1`. To reach it from your local network, answer **yes** in the Windows installer (or edit `panel-config.cmd`), or start the panel with `HOST=0.0.0.0`:
 
 ```bash
 # Linux / macOS
-HOST=0.0.0.0 PANEL_PASSWORD=change-me npm start
+HOST=0.0.0.0 npm start
 ```
 
 ```powershell
 # Windows PowerShell
-$env:HOST="0.0.0.0"; $env:PANEL_PASSWORD="change-me"; npm start
+$env:HOST="0.0.0.0"; npm start
 ```
 
-Then open `http://<your-pc-ip>:8080` on your phone. Any username works with the password.
+Then open `http://<your-pc-ip>:8080` on your phone and sign in with your account.
+
+The owner account is created **from the PC running the panel** (`http://localhost:8080`). To create it remotely (headless server), start the panel with `PANEL_PASSWORD`: its value is used as a setup code.
 
 | Variable | Default | Description |
 |---|---|---|
 | `HOST` | `127.0.0.1` | Address to listen on (`0.0.0.0` = whole network) |
 | `PORT` | `8080` | Panel port |
-| `PANEL_PASSWORD` | *(none)* | Enables HTTP Basic authentication |
+| `PANEL_PASSWORD` | *(none)* | Code to create the owner account remotely |
+| `PANEL_DATA_DIR` | `data/` | Data folder (servers, backups, accounts) |
 
-> Exposing the panel to the internet is not recommended. Prefer a VPN (Tailscale, WireGuard…) or put it behind a reverse proxy with HTTPS.
+> Exposing the panel to the internet is not recommended. Prefer a VPN (Tailscale, WireGuard…), the Cloudflare tunnel (HTTPS) or a reverse proxy with HTTPS.
 
 ## Discord bot
 
 The companion bot [minecraft-modpack-panel-bot](https://github.com/ChoupiViP/minecraft-modpack-panel-bot) controls the panel from Discord. In **Settings → Discord bot**:
 
 - **Bot key**: copy it into the bot's `BOT_SECRET` variable. It only gives access to the server list, start/stop/restart, the console and the bot's own settings (not files, mods, backups or panel settings). **Regenerate** revokes it immediately.
-- **Cloudflare tunnel**: makes the panel reachable over HTTPS from the Internet without opening a port, so the bot can run on a host such as Render. `cloudflared` is downloaded automatically (Windows and Linux; on macOS, `brew install cloudflared`). The panel must be started with `PANEL_PASSWORD`.
+- **Cloudflare tunnel**: makes the panel reachable over HTTPS from the Internet without opening a port, so the bot can run on a host such as Render. `cloudflared` is downloaded automatically (Windows and Linux; on macOS, `brew install cloudflared`). The owner account must be created first.
   - Without a domain, the tunnel gets a temporary `trycloudflare.com` address that changes at each start (the bot is told automatically).
   - With your own domain (its DNS managed by Cloudflare, free): create a tunnel in **Cloudflare Zero Trust → Networks → Tunnels** with a public hostname such as `panel.example.com` pointing to `http://localhost:8080`, then paste the tunnel token and the address in the panel. The address never changes.
 - The panel sends its current address to the bot every 5 minutes, which also keeps a free Render service awake. The bot's settings (channels, roles, chat) are stored by the panel in `data/bot.json`.
@@ -96,7 +126,7 @@ See the bot's README for the full setup.
 
 ## Start on boot
 
-- **Windows**: in **Settings → Start with Windows**, click **Enable**. The panel then starts without a window when you log in, with the same address, port and password as now. Tick **Start automatically when the panel starts** in a server's settings to start that server too.
+- **Windows**: in **Settings → Start with Windows**, click **Enable**. The panel then starts without a window when you log in, with the same address and port as now. Tick **Start automatically when the panel starts** in a server's settings to start that server too.
 - **Linux**: create a systemd service, for example `/etc/systemd/system/mc-panel.service`:
 
 ```ini
@@ -107,7 +137,7 @@ After=network-online.target
 [Service]
 User=minecraft
 WorkingDirectory=/opt/minecraft-modpack-panel
-Environment=HOST=0.0.0.0 PANEL_PASSWORD=change-me
+Environment=HOST=0.0.0.0
 ExecStart=/usr/bin/node src/server.js
 Restart=on-failure
 
@@ -153,6 +183,7 @@ src/files.js            file manager (sandboxed to the server folder)
 src/crashes.js          crash report analysis
 src/notify.js           Discord notifications
 src/autostart.js        start with Windows
+src/users.js            accounts, sessions, invitations and permissions
 src/botlink.js          Discord bot link (bot key, Cloudflare tunnel, bot settings)
 src/java.js             Java detection and download (Adoptium)
 src/curseforge.js       CurseForge API client
@@ -160,7 +191,9 @@ src/i18n.js             backend messages (FR / EN)
 public/                 web UI (plain HTML/CSS/JS, no build step)
 public/i18n.js          UI translations (FR / EN)
 test/                   automated tests (node:test)
-data/                   servers, backups, Java, settings (created at runtime, git-ignored)
+data/                   servers, backups, Java, settings, accounts (created at runtime, git-ignored)
+install.ps1             Windows installer (Node.js, dependencies, shortcuts)
+start-panel.cmd         Windows launcher (used by the shortcut)
 ```
 
 ## Contributing

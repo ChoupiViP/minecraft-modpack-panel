@@ -21,6 +21,8 @@ Un panel web léger, auto-hébergé, pour créer et gérer des **serveurs Minecr
 - **Crash reports** : quand un serveur plante, le panel affiche la cause, les mods suspects et les dépendances manquantes, avec un lien vers le rapport complet.
 - **Notifications Discord** (webhook) : serveur en ligne ou arrêté, crash avec mods suspects, joueurs qui se connectent ou se déconnectent, sauvegardes ratées.
 - **Bot Discord** ([minecraft-modpack-panel-bot](https://github.com/ChoupiViP/minecraft-modpack-panel-bot)) : message de statut en direct, `/start`, `/stop`, console à distance et chat Minecraft ↔ Discord. Le panel lui donne une clé à accès limité et peut ouvrir un tunnel Cloudflare gratuit pour que le bot soit hébergé ailleurs (Render…).
+- **Comptes et droits** : invite d'autres gestionnaires avec un lien et choisis, serveur par serveur, ce que chacun peut faire.
+- **Installation facile sur Windows** : une ligne PowerShell (ou un double-clic) installe Node.js, le panel et un raccourci sur le Bureau.
 - **Démarrage avec Windows** : le panel peut se lancer tout seul à l'ouverture de session (sans fenêtre), et chaque serveur peut démarrer automatiquement avec le panel.
 - **Plusieurs serveurs** en parallèle, chacun sur son port.
 - **Sauvegardes** manuelles ou planifiées. La sauvegarde du monde est mise en pause (`save-off` / `save-all`) pendant la copie. Les anciennes sauvegardes sont supprimées par rotation, et chaque sauvegarde peut être téléchargée ou restaurée.
@@ -29,11 +31,25 @@ Un panel web léger, auto-hébergé, pour créer et gérer des **serveurs Minecr
 
 ## Prérequis
 
-- [Node.js](https://nodejs.org/) 20 ou plus récent
+- [Node.js](https://nodejs.org/) 20 ou plus récent (installé automatiquement par l'installeur Windows)
 - Une **clé API CurseForge** gratuite : <https://console.curseforge.com/> → *API Keys*
 - Windows, Linux ou macOS. Java est téléchargé automatiquement si besoin.
 
-## Démarrage
+## Installation sur Windows (le plus simple)
+
+Ouvre **PowerShell** et colle cette ligne :
+
+```powershell
+irm https://raw.githubusercontent.com/ChoupiViP/minecraft-modpack-panel/main/install.ps1 | iex
+```
+
+Le script installe Node.js si besoin (via winget, sinon l'installeur officiel), télécharge le panel dans `%LOCALAPPDATA%\MinecraftModpackPanel`, installe les dépendances et crée un raccourci **Minecraft Modpack Panel** sur le Bureau et dans le menu Démarrer. Il te demande aussi si le panel doit être accessible depuis les autres appareils de ton réseau.
+
+Tu as déjà téléchargé le dossier (ZIP ou `git clone`) ? Double-clique sur **`install-windows.cmd`** : même chose, sur place.
+
+Ensuite, double-clique sur le raccourci : la page s'ouvre dans ton navigateur. Pour **mettre à jour**, relance simplement l'installation (tes serveurs, sauvegardes et comptes dans `data/` ne sont pas touchés).
+
+## Démarrage (Linux, macOS ou installation manuelle)
 
 ```bash
 git clone https://github.com/ChoupiViP/minecraft-modpack-panel.git
@@ -44,40 +60,54 @@ npm start
 
 Puis ouvre <http://localhost:8080> :
 
-1. **Paramètres** : colle ta clé API CurseForge.
-2. **Nouveau serveur** : cherche un modpack, choisis la version, accepte l'EULA, puis clique sur **Créer et installer**.
-3. Une fois l'installation terminée, clique sur **Démarrer**.
+1. **Premier lancement** : crée le compte **propriétaire** (nom d'utilisateur + mot de passe).
+2. **Paramètres** : colle ta clé API CurseForge.
+3. **Nouveau serveur** : cherche un modpack, choisis la version, accepte l'EULA, puis clique sur **Créer et installer**.
+4. Une fois l'installation terminée, clique sur **Démarrer**.
+
+## Plusieurs gestionnaires
+
+Le panel demande toujours de se connecter. Le premier compte créé est le **propriétaire** : lui seul gère les comptes, dans **👥 Utilisateurs**.
+
+- **Inviter quelqu'un** : choisis ses droits et ses serveurs, puis envoie-lui le lien d'invitation. Il choisit lui-même son mot de passe. Le lien sert une seule fois et expire au bout de 7 jours.
+- **Droits** (cumulables, avec des préréglages Spectateur / Modérateur / Gestionnaire / Administrateur) : démarrer/arrêter, envoyer des commandes, gérer les joueurs, les mods, les fichiers, les tâches planifiées, les sauvegardes, les réglages du serveur, créer ou supprimer des serveurs, paramètres du panel.
+- **Serveurs** : tous (y compris les futurs) ou seulement certains. Un compte ne voit même pas les serveurs auxquels il n'a pas accès.
+- Le propriétaire peut modifier les droits à tout moment (effet immédiat), définir un nouveau mot de passe pour un compte ou le supprimer (il est déconnecté tout de suite).
+- Les mots de passe sont hachés (scrypt) ; après 10 essais ratés, la connexion est bloquée 15 minutes.
 
 ## Accès depuis un téléphone ou un autre PC
 
-Par défaut, le panel n'écoute que sur `127.0.0.1`. Pour y accéder depuis ton réseau local, **définis un mot de passe** : le panel peut lancer des exécutables, il ne faut jamais l'exposer sans.
+Par défaut, le panel n'écoute que sur `127.0.0.1`. Pour y accéder depuis ton réseau local, réponds **oui** à la question de l'installeur Windows (ou modifie `panel-config.cmd`), ou lance le panel avec `HOST=0.0.0.0` :
 
 ```powershell
 # Windows PowerShell
-$env:HOST="0.0.0.0"; $env:PANEL_PASSWORD="change-moi"; npm start
+$env:HOST="0.0.0.0"; npm start
 ```
 
 ```bash
 # Linux / macOS
-HOST=0.0.0.0 PANEL_PASSWORD=change-moi npm start
+HOST=0.0.0.0 npm start
 ```
 
-Ouvre ensuite `http://<ip-du-pc>:8080` sur ton téléphone. N'importe quel identifiant fonctionne avec le mot de passe.
+Ouvre ensuite `http://<ip-du-pc>:8080` sur ton téléphone et connecte-toi avec ton compte.
+
+Le compte propriétaire se crée **depuis le PC qui fait tourner le panel** (`http://localhost:8080`). Pour le créer à distance (serveur sans écran), lance le panel avec `PANEL_PASSWORD` : sa valeur sert de code d'installation.
 
 | Variable | Défaut | Description |
 |---|---|---|
 | `HOST` | `127.0.0.1` | Adresse d'écoute (`0.0.0.0` = tout le réseau) |
 | `PORT` | `8080` | Port du panel |
-| `PANEL_PASSWORD` | *(aucun)* | Active l'authentification HTTP Basic |
+| `PANEL_PASSWORD` | *(aucun)* | Code pour créer le compte propriétaire à distance |
+| `PANEL_DATA_DIR` | `data/` | Dossier des données (serveurs, sauvegardes, comptes) |
 
-> Exposer le panel sur Internet est déconseillé. Préfère un VPN (Tailscale, WireGuard…) ou un reverse proxy avec HTTPS.
+> Exposer le panel sur Internet est déconseillé. Préfère un VPN (Tailscale, WireGuard…), le tunnel Cloudflare (HTTPS) ou un reverse proxy avec HTTPS.
 
 ## Bot Discord
 
 Le bot [minecraft-modpack-panel-bot](https://github.com/ChoupiViP/minecraft-modpack-panel-bot) contrôle le panel depuis Discord. Dans **Paramètres → Bot Discord** :
 
 - **Clé du bot** : copie-la dans la variable `BOT_SECRET` du bot. Elle donne seulement accès à la liste des serveurs, au démarrage, à l'arrêt, au redémarrage, à la console et aux réglages du bot (pas aux fichiers, mods, sauvegardes ni paramètres du panel). **Régénérer** la révoque immédiatement.
-- **Tunnel Cloudflare** : rend le panel joignable en HTTPS depuis Internet sans ouvrir de port, pour héberger le bot ailleurs (Render…). `cloudflared` est téléchargé automatiquement (Windows et Linux ; sur macOS, `brew install cloudflared`). Le panel doit être lancé avec `PANEL_PASSWORD`.
+- **Tunnel Cloudflare** : rend le panel joignable en HTTPS depuis Internet sans ouvrir de port, pour héberger le bot ailleurs (Render…). `cloudflared` est téléchargé automatiquement (Windows et Linux ; sur macOS, `brew install cloudflared`). Le compte propriétaire doit d'abord être créé.
   - Sans domaine, le tunnel reçoit une adresse temporaire `trycloudflare.com` qui change à chaque démarrage (le bot est prévenu automatiquement).
   - Avec ton propre domaine (DNS géré par Cloudflare, gratuit) : crée un tunnel dans **Cloudflare Zero Trust → Networks → Tunnels** avec un nom d'hôte public comme `panel.exemple.fr` vers `http://localhost:8080`, puis colle le token du tunnel et l'adresse dans le panel. L'adresse ne change plus jamais.
 - Le panel envoie son adresse actuelle au bot toutes les 5 minutes, ce qui garde aussi éveillé un service Render gratuit. Les réglages du bot (salons, rôles, chat) sont enregistrés par le panel dans `data/bot.json`.
@@ -86,7 +116,7 @@ L'installation complète est décrite dans le README du bot.
 
 ## Démarrage automatique
 
-- **Windows** : dans **Paramètres → Démarrage avec Windows**, clique sur **Activer**. Le panel se lance alors sans fenêtre à l'ouverture de ta session, avec la même adresse, le même port et le même mot de passe qu'actuellement. Coche **Démarrer automatiquement quand le panel se lance** dans les réglages d'un serveur pour qu'il démarre aussi.
+- **Windows** : dans **Paramètres → Démarrage avec Windows**, clique sur **Activer**. Le panel se lance alors sans fenêtre à l'ouverture de ta session, avec la même adresse et le même port qu'actuellement. Coche **Démarrer automatiquement quand le panel se lance** dans les réglages d'un serveur pour qu'il démarre aussi.
 - **Linux** : crée un service systemd, par exemple `/etc/systemd/system/mc-panel.service` :
 
 ```ini
@@ -97,7 +127,7 @@ After=network-online.target
 [Service]
 User=minecraft
 WorkingDirectory=/opt/minecraft-modpack-panel
-Environment=HOST=0.0.0.0 PANEL_PASSWORD=change-moi
+Environment=HOST=0.0.0.0
 ExecStart=/usr/bin/node src/server.js
 Restart=on-failure
 

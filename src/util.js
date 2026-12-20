@@ -132,3 +132,14 @@ export function setProperties(file, values) {
   for (const [k, v] of Object.entries(remaining)) out.push(`${k}=${v}`);
   fs.writeFileSync(file, out.join('\n') + '\n');
 }
+
+/** Ouvre une adresse dans le navigateur par défaut (lancement depuis le raccourci Windows). */
+export function openBrowser(url) {
+  const [cmd, args] =
+    process.platform === 'win32' ? ['cmd', ['/c', 'start', '', url]] : process.platform === 'darwin' ? ['open', [url]] : ['xdg-open', [url]];
+  try {
+    spawn(cmd, args, { detached: true, stdio: 'ignore', windowsHide: true }).on('error', () => {}).unref();
+  } catch {
+    /* pas de navigateur : l'adresse est affichée dans la console */
+  }
+}
