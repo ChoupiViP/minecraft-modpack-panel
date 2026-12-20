@@ -12,6 +12,7 @@ import { pipeline } from 'node:stream/promises';
 import { DATA_DIR, getSettings, updateSettings, listServers } from './store.js';
 import { lineSplitter } from './util.js';
 import { err } from './i18n.js';
+import { hasAccounts } from './users.js';
 
 const BOT_CONFIG_FILE = path.join(DATA_DIR, 'bot.json');
 const CF_DIR = path.join(DATA_DIR, 'cloudflared');
@@ -77,7 +78,7 @@ export async function updateLink({ url, tunnel, publicUrl, tunnelToken }, port) 
     patch.tunnelToken = token;
   }
   if (tunnel !== undefined) {
-    if (tunnel && !process.env.PANEL_PASSWORD) throw err('tunnel_needs_password', {}, 400);
+    if (tunnel && !hasAccounts()) throw err('tunnel_needs_password', {}, 400);
     patch.tunnel = Boolean(tunnel);
   }
   const next = { ...before, ...patch };
@@ -218,7 +219,7 @@ export async function startTunnel(port) {
   tunnel.wanted = true;
   clearTimeout(tunnel.restartTimer);
   if (tunnel.proc) return;
-  if (!process.env.PANEL_PASSWORD) {
+  if (!hasAccounts()) {
     tunnel.status = 'error';
     tunnel.error = err('tunnel_needs_password').message;
     return;
@@ -375,7 +376,7 @@ export function botLinkStatus() {
     tunnel: s.tunnel,
     publicUrl: s.publicUrl,
     tunnelToken: maskToken(s.tunnelToken),
-    hasPassword: Boolean(process.env.PANEL_PASSWORD),
+    hasAccounts: hasAccounts(),
     tunnelState: { status: tunnel.status, url: tunnel.url, error: tunnel.error },
     panelUrl: panelPublicUrl(),
     link: { ...link },

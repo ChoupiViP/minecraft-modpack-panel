@@ -22,40 +22,153 @@ import { listCrashes, latestCrash } from './crashes.js';
 import { autostartStatus, enableAutostart, disableAutostart } from './autostart.js';
 import { startNotifications, sendTest, WEBHOOK_RE, EVENT_TYPES, DEFAULT_EVENTS } from './notify.js';
 import * as botlink from './botlink.js';
+import * as users from './users.js';
+import { openBrowser } from './util.js';
 
 const HOST = process.env.HOST || '127.0.0.1';
 const PORT = Number(process.env.PORT) || 8080;
-const PASSWORD = process.env.PANEL_PASSWORD || '';
+// Ancien mot de passe unique : sert maintenant de code pour créer le compte propriétaire à distance.
+const SETUP_CODE = process.env.PANEL_PASSWORD || '';
 
 const app = express();
+// Le tunnel Cloudflare (cloudflared) se connecte en local : on fait confiance à ses en-têtes X-Forwarded-*.
+app.set('trust proxy', 'loopback');
 app.use(express.json({ limit: '2mb' }));
-
-// Authentification HTTP Basic optionnelle (recommandée si HOST=0.0.0.0)
-function checkAuth(req) {
-  if (!PASSWORD) return true;
-  const [type, value] = (req.headers.authorization || '').split(' ');
-  if (type !== 'Basic' || !value) return false;
-  const pass = Buffer.from(value, 'base64').toString().split(':').slice(1).join(':');
-  return pass === PASSWORD;
-}
-app.use((req, res, next) => {
-  // Clé du bot Discord : accès limité aux routes dont le bot a besoin
-  if (botlink.isBotToken(req.headers.authorization)) {
-    if (botlink.botRouteAllowed(req.method, req.path)) return next();
-    return res.status(403).json({ error: t('bot_forbidden'), code: 'bot_forbidden' });
-  }
-  if (checkAuth(req)) return next();
-  res.set('WWW-Authenticate', 'Basic realm="Minecraft Modpack Panel"').status(401).send(t('auth_required'));
-});
-
-app.use(express.static(path.join(store.ROOT, 'public')));
 
 const wrap = (fn) => (req, res) =>
   Promise.resolve(fn(req, res)).catch((e) => res.status(e.status || 500).json({ error: e.message, code: e.code }));
 
+// ---------- Comptes et connexion ----------
+const LOOPBACK = new Set(['127.0.0.1', '::1', '::ffff:127.0.0.1']);
+/** Requête faite depuis ce PC (et pas relayée par le tunnel ou un reverse proxy). */
+const isLocalRequest = (req) =>
+  LOOPBACK.has(req.socket.remoteAddress) && !req.headers['x-forwarded-for'] && !req.headers['cf-connecting-ip'] && !req.headers.forwarded;
+
+function currentUser(req) {
+  return users.userFromSession(users.parseCookies(req.headers.cookie)[users.SESSION_COOKIE]);
+}
+
+/** Refuse les requêtes envoyées par un autre site (protection CSRF en plus du cookie SameSite=Strict). */
+function sameOrigin(req) {
+  const origin = req.headers.origin;
+  if (!origin) return true;
+  try {
+    return new URL(origin).host === req.headers.host;
+  } catch {
+    return false;
+  }
+}
+
+function login(req, res, user) {
+  res.setHeader('Set-Cookie', users.sessionCookie(users.createSession(user), req.secure));
+  res.json({ user: users.publicUser(user) });
+}
+
+function checkRateLimit(req) {
+  if (users.loginBlocked(req.ip)) throw err('too_many_attempts', {}, 429);
+}
+
+app.use('/api', (req, res, next) => {
+  if (!sameOrigin(req)) return res.status(403).json({ error: t('forbidden'), code: 'forbidden' });
+  next();
+});
+
+app.get('/api/auth/status', (req, res) => {
+  const user = currentUser(req);
+  const local = isLocalRequest(req);
+  res.json({
+    setup: !users.hasAccounts(),
+    setupAllowed: local || Boolean(SETUP_CODE),
+    setupNeedsCode: !local && Boolean(SETUP_CODE),
+    user: user ? users.publicUser(user) : null,
+    language: store.getSettings().language,
+  });
+});
+
+app.post('/api/auth/setup', wrap(async (req, res) => {
+  checkRateLimit(req);
+  if (users.hasAccounts()) throw err('setup_done', {}, 409);
+  if (!isLocalRequest(req)) {
+    if (!SETUP_CODE) throw err('setup_local_only', {}, 403);
+    if (String(req.body?.code || '') !== SETUP_CODE) {
+      users.loginFailed(req.ip);
+      throw err('setup_code_wrong', {}, 403);
+    }
+  }
+  login(req, res, users.createOwner(req.body?.username, req.body?.password));
+}));
+
+app.post('/api/auth/login', wrap(async (req, res) => {
+  checkRateLimit(req);
+  const user = users.authenticate(req.body?.username, req.body?.password);
+  if (!user) {
+    users.loginFailed(req.ip);
+    throw err('login_failed', {}, 401);
+  }
+  users.loginSucceeded(req.ip);
+  login(req, res, user);
+}));
+
+app.post('/api/auth/logout', (req, res) => {
+  res.setHeader('Set-Cookie', users.sessionCookie('', req.secure));
+  res.json({ ok: true });
+});
+
+app.get('/api/auth/invite/:token', wrap(async (req, res) => {
+  checkRateLimit(req);
+  const invite = users.getInvite(req.params.token);
+  if (!invite) {
+    users.loginFailed(req.ip);
+    throw err('invite_invalid', {}, 404);
+  }
+  res.json({ permissions: invite.permissions, expiresAt: invite.expiresAt });
+}));
+
+app.post('/api/auth/register', wrap(async (req, res) => {
+  checkRateLimit(req);
+  if (!users.getInvite(req.body?.token)) {
+    users.loginFailed(req.ip);
+    throw err('invite_invalid', {}, 404);
+  }
+  login(req, res, users.acceptInvite(req.body.token, req.body.username, req.body.password));
+}));
+
+app.put('/api/auth/password', wrap(async (req, res) => {
+  const user = currentUser(req);
+  if (!user) throw err('auth_required', {}, 401);
+  checkRateLimit(req);
+  try {
+    users.changeOwnPassword(user.id, req.body?.current, req.body?.password);
+  } catch (e) {
+    if (e.code === 'password_wrong') users.loginFailed(req.ip);
+    throw e;
+  }
+  disconnectUser(user.id);
+  login(req, res, user); // nouveau cookie : les autres sessions de ce compte sont déconnectées
+}));
+
+// Toutes les autres routes de l'API : compte connecté (ou clé du bot) avec le bon droit.
+app.use('/api', (req, res, next) => {
+  // Clé du bot Discord : accès limité aux routes dont le bot a besoin
+  if (botlink.isBotToken(req.headers.authorization)) {
+    if (botlink.botRouteAllowed(req.method, req.originalUrl)) return next();
+    return res.status(403).json({ error: t('bot_forbidden'), code: 'bot_forbidden' });
+  }
+  const user = currentUser(req);
+  if (!user) return res.status(401).json({ error: t('auth_required'), code: 'auth_required' });
+  if (!users.allowed(user, req.method, req.originalUrl)) return res.status(403).json({ error: t('forbidden'), code: 'forbidden' });
+  req.user = user;
+  next();
+});
+
+app.use(express.static(path.join(store.ROOT, 'public')));
+
+/** Le compte (ou le bot, sans compte) peut-il voir ce serveur ? */
+const canSee = (req, id) => !req.user || users.canAccessServer(req.user, id);
+
 function serverOr404(req) {
   const s = store.getServer(req.params.id);
-  if (!s) throw err('server_not_found', {}, 404);
+  if (!s || !canSee(req, s.id)) throw err('server_not_found', {}, 404);
   return s;
 }
 
@@ -63,11 +176,45 @@ function publicServer(s) {
   return { ...s, runtime: pm.getInstance(s.id).summary(), recommendedJava: recommendedJava(s.mcVersion) };
 }
 
+// ---------- Utilisateurs (propriétaire seulement) ----------
+app.get('/api/users', (req, res) => {
+  res.json({
+    users: users.listUsers(),
+    invites: users.listInvites(),
+    permissions: users.PERMISSIONS,
+    presets: users.PRESETS,
+  });
+});
+app.patch('/api/users/:id', wrap(async (req, res) => {
+  res.json(users.publicUser(users.updateUser(req.params.id, req.body || {})));
+}));
+app.delete('/api/users/:id', wrap(async (req, res) => {
+  users.deleteUser(req.params.id);
+  disconnectUser(req.params.id);
+  res.json({ ok: true });
+}));
+app.put('/api/users/:id/password', wrap(async (req, res) => {
+  const u = users.getUser(req.params.id);
+  if (u?.role === 'owner') throw err('owner_immutable', {}, 400);
+  users.setPassword(req.params.id, req.body?.password);
+  disconnectUser(req.params.id);
+  res.json({ ok: true });
+}));
+app.post('/api/invites', wrap(async (req, res) => {
+  res.status(201).json(users.createInvite(req.user, req.body || {}));
+}));
+app.delete('/api/invites/:token', (req, res) => {
+  users.revokeInvite(req.params.token);
+  res.json({ ok: true });
+});
+
 // ---------- Paramètres ----------
 const mask = (secret, keep) => (secret ? '••••••••' + secret.slice(-keep) : '');
 
 app.get('/api/settings', (req, res) => {
   const s = store.getSettings();
+  // Sans le droit « paramètres du panel » : seulement la langue
+  if (req.user && !users.hasPermission(req.user, 'panel')) return res.json({ language: s.language });
   res.json({
     ...s,
     curseforgeApiKey: mask(s.curseforgeApiKey, 4),
@@ -154,7 +301,7 @@ app.get('/api/curseforge/modpacks/:modId/files', wrap(async (req, res) => {
 }));
 
 // ---------- Serveurs ----------
-app.get('/api/servers', (req, res) => res.json(store.listServers().map(publicServer)));
+app.get('/api/servers', (req, res) => res.json(store.listServers().filter((s) => canSee(req, s.id)).map(publicServer)));
 
 app.get('/api/servers/:id', wrap(async (req, res) => res.json(publicServer(serverOr404(req)))));
 
@@ -173,6 +320,7 @@ app.post('/api/servers', wrap(async (req, res) => {
     javaPath: javaPath || undefined,
     pack: { modId: Number(modId), fileId: Number(fileId), name: packName, version: versionName },
   });
+  users.grantServer(req.user, server.id);
   runInstall(server);
   res.status(201).json(publicServer(server));
 }));
@@ -234,6 +382,7 @@ app.delete('/api/servers/:id', wrap(async (req, res) => {
   const s = serverOr404(req);
   if (pm.getInstance(s.id).proc || pm.isBusy(s.id)) throw err('stop_before_delete', {}, 409);
   store.removeServer(s.id);
+  users.forgetServer(s.id);
   await fsp.rm(s.dir, { recursive: true, force: true });
   if (req.query.backups === '1') await fsp.rm(path.join(store.BACKUPS_DIR, s.id), { recursive: true, force: true });
   res.json({ ok: true });
@@ -384,13 +533,15 @@ const httpServer = http.createServer(app);
 const wss = new WebSocketServer({ noServer: true });
 
 httpServer.on('upgrade', (req, socket, head) => {
-  if (req.url !== '/ws' || !(checkAuth(req) || botlink.isBotToken(req.headers.authorization))) {
+  const isBot = botlink.isBotToken(req.headers.authorization);
+  const user = isBot ? null : currentUser(req);
+  if (req.url !== '/ws' || !(isBot || user) || !sameOrigin(req)) {
     socket.destroy();
     return;
   }
-  const isBot = botlink.isBotToken(req.headers.authorization);
   wss.handleUpgrade(req, socket, head, (ws) => {
     ws.isBot = isBot;
+    ws.userId = user?.id;
     wss.emit('connection', ws, req);
   });
 });
@@ -398,10 +549,22 @@ httpServer.on('upgrade', (req, socket, head) => {
 botlink.onSecretChange(() => {
   for (const c of wss.clients) if (c.isBot) c.terminate();
 });
+/** Compte supprimé ou mot de passe changé : ses connexions en direct sont coupées. */
+function disconnectUser(id) {
+  for (const c of wss.clients) if (c.userId === id) c.terminate();
+}
 
+/** Envoie un évènement ; ceux d'un serveur ne vont qu'aux comptes qui y ont accès. */
 function broadcast(msg) {
   const data = JSON.stringify(msg);
-  for (const c of wss.clients) if (c.readyState === 1) c.send(data);
+  for (const c of wss.clients) {
+    if (c.readyState !== 1) continue;
+    if (!c.isBot) {
+      const user = users.getUser(c.userId);
+      if (!user || (msg.id && msg.type !== 'java' && !users.canAccessServer(user, msg.id))) continue;
+    }
+    c.send(data);
+  }
 }
 pm.events.on('log', ({ id, line }) => broadcast({ type: 'log', id, line }));
 pm.events.on('status', (summary) => broadcast({ type: 'status', ...summary }));
@@ -437,7 +600,9 @@ botlink.startBotLink(PORT);
 
 httpServer.listen(PORT, HOST, () => {
   console.log(t('panel_ready', { url: `http://${HOST === '0.0.0.0' ? 'localhost' : HOST}:${PORT}` }));
-  if (HOST !== '127.0.0.1' && !PASSWORD) console.warn(t('panel_exposed'));
+  if (!users.hasAccounts()) console.log(t('setup_hint', { url: `http://localhost:${PORT}` }));
+  if (HOST !== '127.0.0.1' && !users.hasAccounts() && !SETUP_CODE) console.warn(t('panel_exposed'));
+  if (process.env.PANEL_OPEN_BROWSER === '1') openBrowser(`http://localhost:${PORT}`);
 });
 
 let shuttingDown = false;
@@ -452,3 +617,5 @@ async function shutdown() {
 }
 process.on('SIGINT', shutdown);
 process.on('SIGTERM', shutdown);
+// Fenêtre de console fermée (Windows) : arrêt propre des serveurs pendant le court délai accordé
+process.on('SIGHUP', shutdown);

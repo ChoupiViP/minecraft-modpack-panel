@@ -6,8 +6,14 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/) and the p
 ## [Unreleased]
 
 ### Added
+- **Accounts and several managers**: the first launch creates the **owner** account. The owner invites other people with a single-use link (valid 7 days) and chooses, per account, which servers they can see and what they can do (start/stop, console commands, players, mods, files, schedules, backups, server settings, create/delete servers, panel settings), with Viewer / Moderator / Manager / Administrator presets. Changes apply immediately; deleting an account or changing a password signs it out. Passwords are hashed with scrypt, sessions use a signed `HttpOnly` cookie, sign-in is blocked for 15 minutes after 10 failures, and live console/status events are only sent to accounts with access to the server.
+- **Easy Windows install**: `install.ps1` (one PowerShell line) or `install-windows.cmd` (double-click) installs Node.js if needed, the panel and its dependencies, asks whether to open the panel to the local network, and creates Desktop and Start menu shortcuts. `start-panel.cmd` starts the panel and opens the browser. Running the installer again updates the panel and keeps `data/`.
 - **Discord bot link** (Settings → Discord bot) for [minecraft-modpack-panel-bot](https://github.com/ChoupiViP/minecraft-modpack-panel-bot): limited-access bot key (`Bearer`, only servers, start/stop/restart, console and bot settings; regenerating it disconnects the bot), bot settings stored in `data/bot.json`, signal sent to the bot every 5 minutes with the panel's address.
-- **Cloudflare tunnel** (optional): `cloudflared` is downloaded automatically and makes the panel reachable over HTTPS without opening a port, with a temporary `trycloudflare.com` address or a fixed address on your own domain (named tunnel token). Requires `PANEL_PASSWORD`.
+- **Cloudflare tunnel** (optional): `cloudflared` is downloaded automatically and makes the panel reachable over HTTPS without opening a port, with a temporary `trycloudflare.com` address or a fixed address on your own domain (named tunnel token). Requires the owner account.
+
+### Changed
+- `PANEL_PASSWORD` no longer enables HTTP Basic authentication: accounts replace it. It is now only a setup code to create the owner account remotely.
+- Closing the panel's console window on Windows now stops the Minecraft servers cleanly.
 
 ## [0.4.0] - 2026-11-13
 
