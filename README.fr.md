@@ -143,7 +143,8 @@ Puis lance `sudo systemctl enable --now mc-panel`.
 |---|---|
 | ≤ 1.16.5 | 8 |
 | 1.17 – 1.20.4 | 17 |
-| ≥ 1.20.5 | 21 |
+| 1.20.5 – 1.21.x | 21 |
+| ≥ 26.1 | 25 |
 
 Les anciens Forge 1.16.5 (avant 36.2.26) plantent avec les versions récentes de Java : le panel les met automatiquement à jour vers la version de Forge recommandée lors de l'installation d'un modpack.
 

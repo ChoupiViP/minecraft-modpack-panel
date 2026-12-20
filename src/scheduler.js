@@ -3,6 +3,7 @@ import crypto from 'node:crypto';
 import { listServers, getServer } from './store.js';
 import * as pm from './process-manager.js';
 import { createBackup } from './backups.js';
+import { ensureServerJava } from './java.js';
 import { t, err } from './i18n.js';
 
 export const TASK_TYPES = ['restart', 'start', 'stop', 'backup', 'command'];
@@ -81,7 +82,7 @@ async function execute(server, schedule, action) {
       if (!running) return skip();
       inst.log(t('sched_ran', { task: label }));
       if (schedule.warn) pm.sendCommand(server.id, `say ${t('sched_now_restart')}`);
-      await pm.restart(getServer(server.id));
+      await pm.restart(await ensureServerJava(getServer(server.id), (l) => inst.log(l)));
       break;
     case 'stop':
       if (!inst.proc) return skip();
@@ -92,7 +93,7 @@ async function execute(server, schedule, action) {
     case 'start':
       if (inst.proc || pm.isBusy(server.id) || !server.installed) return skip();
       inst.log(t('sched_ran', { task: label }));
-      pm.start(getServer(server.id));
+      pm.start(await ensureServerJava(getServer(server.id), (l) => inst.log(l)));
       break;
     case 'backup':
       inst.log(t('sched_ran', { task: label }));

@@ -212,7 +212,7 @@ async function renderSettings() {
     <div class="card form" id="bot-card"><p class="muted">${t('common.loading')}</p></div>
     <h2>${t('java.title')}</h2>
     <p class="muted small">${t('java.help')}</p>
-    <div class="card form"><table>${[21, 17, 8].map(javaRow).join('')}</table></div>`;
+    <div class="card form"><table>${[25, 21, 17, 8].map(javaRow).join('')}</table></div>`;
   renderBotCard();
   $('#settings-form').addEventListener('submit', async (e) => {
     e.preventDefault();
