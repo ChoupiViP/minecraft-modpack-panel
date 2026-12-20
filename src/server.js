@@ -12,7 +12,7 @@ import * as backups from './backups.js';
 import { installPack } from './installer.js';
 import { t, err } from './i18n.js';
 import { readProperties, setProperties } from './util.js';
-import { findJavaInstalls, recommendedJava, installJava, javaJobs, javaEvents } from './java.js';
+import { findJavaInstalls, recommendedJava, installJava, javaJobs, javaEvents, ensureServerJava } from './java.js';
 import { getPlayers, playerAction } from './players.js';
 import { startStats, stopStats, statsEvents, systemInfo, tpsCommand } from './stats.js';
 import { listMods, setModEnabled, deleteMod, addMod } from './mods.js';
@@ -389,7 +389,11 @@ app.delete('/api/servers/:id', wrap(async (req, res) => {
 }));
 
 app.post('/api/servers/:id/start', wrap(async (req, res) => {
-  pm.start(serverOr404(req));
+  const s = serverOr404(req);
+  const inst = pm.getInstance(s.id);
+  if (inst.proc || pm.isBusy(s.id)) throw err('already_busy', { status: inst.status }, 409);
+  if (!s.installed) throw err('not_installed', {}, 409);
+  pm.start(await ensureServerJava(s, (l) => inst.log(l)));
   res.json({ ok: true });
 }));
 app.post('/api/servers/:id/stop', wrap(async (req, res) => {
@@ -399,7 +403,10 @@ app.post('/api/servers/:id/stop', wrap(async (req, res) => {
 }));
 app.post('/api/servers/:id/restart', wrap(async (req, res) => {
   const s = serverOr404(req);
-  pm.restart(s).catch((e) => pm.getInstance(s.id).log(`[Panel] ${e.message}`));
+  const log = (l) => pm.getInstance(s.id).log(l);
+  ensureServerJava(s, log)
+    .then((srv) => pm.restart(srv))
+    .catch((e) => log(`[Panel] ${e.message}`));
   res.json({ ok: true });
 }));
 app.post('/api/servers/:id/kill', wrap(async (req, res) => {
@@ -587,8 +594,11 @@ store
   .forEach((s, i) =>
     setTimeout(() => {
       try {
-        pm.getInstance(s.id).log(t('autostart_server'));
-        pm.start(store.getServer(s.id));
+        const log = (l) => pm.getInstance(s.id).log(l);
+        log(t('autostart_server'));
+        ensureServerJava(store.getServer(s.id), log)
+          .then((srv) => pm.start(srv))
+          .catch((e) => log(`[Panel] ${e.message}`));
       } catch (e) {
         pm.getInstance(s.id).log(`[Panel] ${e.message}`);
       }

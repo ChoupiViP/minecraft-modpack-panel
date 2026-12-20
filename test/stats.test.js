@@ -46,5 +46,11 @@ test('version de Java recommandée', () => {
   assert.equal(recommendedJava('1.20.4'), 17);
   assert.equal(recommendedJava('1.20.5'), 21);
   assert.equal(recommendedJava('1.21.1'), 21);
+  assert.equal(recommendedJava('1.21.10'), 21);
+  // Versions numérotées par année (2026+)
+  assert.equal(recommendedJava('26.1'), 25);
+  assert.equal(recommendedJava('26.1.2'), 25);
+  assert.equal(recommendedJava('27.2'), 25);
+  assert.equal(recommendedJava('snapshot'), null);
   assert.equal(recommendedJava(null), null);
 });

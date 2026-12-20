@@ -11,6 +11,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/) and the p
 - **Discord bot link** (Settings → Discord bot) for [minecraft-modpack-panel-bot](https://github.com/ChoupiViP/minecraft-modpack-panel-bot): limited-access bot key (`Bearer`, only servers, start/stop/restart, console and bot settings; regenerating it disconnects the bot), bot settings stored in `data/bot.json`, signal sent to the bot every 5 minutes with the panel's address.
 - **Cloudflare tunnel** (optional): `cloudflared` is downloaded automatically and makes the panel reachable over HTTPS without opening a port, with a temporary `trycloudflare.com` address or a fixed address on your own domain (named tunnel token). Requires the owner account.
 
+### Fixed
+- Minecraft versions numbered by year (26.1 and newer) were given Java 8, so servers such as NeoForge 26.1.2 failed to start (`impossible de trouver ou charger la classe principale @libraries/...`). They now get Java 25.
+- Before starting a server (button, restart, schedule, start with the panel), the panel checks its Java: if it is missing or too old for the server's Minecraft version, the right Java is used instead and downloaded if needed.
+
 ### Changed
 - `PANEL_PASSWORD` no longer enables HTTP Basic authentication: accounts replace it. It is now only a setup code to create the owner account remotely.
 - Closing the panel's console window on Windows now stops the Minecraft servers cleanly.

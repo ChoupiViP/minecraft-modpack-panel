@@ -35,7 +35,8 @@ export const messages = {
 
     'java.title': 'Versions de Java',
     'java.help': "Le panel télécharge automatiquement la bonne version (Eclipse Temurin) à l'installation d'un modpack. Tu peux aussi les installer ici.",
-    'java.for21': 'Minecraft 1.20.5 et plus',
+    'java.for25': 'Minecraft 26.1 et plus',
+    'java.for21': 'Minecraft 1.20.5 à 1.21.x',
     'java.for17': 'Minecraft 1.17 à 1.20.4',
     'java.for8': 'Minecraft 1.16.5 et avant',
     'java.installed': '✓ installé',
@@ -414,7 +415,8 @@ export const messages = {
 
     'java.title': 'Java versions',
     'java.help': 'The panel automatically downloads the right version (Eclipse Temurin) when installing a modpack. You can also install them here.',
-    'java.for21': 'Minecraft 1.20.5 and newer',
+    'java.for25': 'Minecraft 26.1 and newer',
+    'java.for21': 'Minecraft 1.20.5 to 1.21.x',
     'java.for17': 'Minecraft 1.17 to 1.20.4',
     'java.for8': 'Minecraft 1.16.5 and older',
     'java.installed': '✓ installed',

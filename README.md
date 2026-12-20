@@ -153,7 +153,8 @@ Then run `sudo systemctl enable --now mc-panel`.
 |---|---|
 | ≤ 1.16.5 | 8 |
 | 1.17 – 1.20.4 | 17 |
-| ≥ 1.20.5 | 21 |
+| 1.20.5 – 1.21.x | 21 |
+| ≥ 26.1 | 25 |
 
 Old Forge 1.16.5 builds (before 36.2.26) crash on recent Java versions; the panel upgrades them automatically to the recommended Forge 1.16.5 build when installing a modpack.
 

@@ -5,7 +5,7 @@ import path from 'node:path';
 import crypto from 'node:crypto';
 import { spawn } from 'node:child_process';
 import { EventEmitter } from 'node:events';
-import { DATA_DIR, TMP_DIR } from './store.js';
+import { DATA_DIR, TMP_DIR, updateServer } from './store.js';
 import { download, extractZip, moveMerge, runProcess } from './util.js';
 import { t, err } from './i18n.js';
 
@@ -17,7 +17,10 @@ const jobs = new Map(); // version -> Promise
 /** Version de Java recommandée pour une version de Minecraft. */
 export function recommendedJava(mc) {
   if (!mc) return null;
-  const [, minor = 0, patch = 0] = mc.split('.').map(Number);
+  const [major, minor = 0, patch = 0] = String(mc).split('.').map(Number);
+  // Depuis 2026, Minecraft numérote ses versions par année (26.1, 26.2…) : Java 25 minimum
+  if (major >= 26) return 25;
+  if (major !== 1) return null;
   if (minor > 20 || (minor === 20 && patch >= 5)) return 21;
   if (minor >= 17) return 17;
   return 8;
@@ -194,4 +197,21 @@ export async function ensureJavaFor(mcVersion, log) {
   if (found) return found;
   log(t('java_required', { version: rec, mc: mcVersion }));
   return installJava(rec, log);
+}
+
+/**
+ * Avant de démarrer un serveur : si son Java est introuvable ou trop ancien pour sa version de Minecraft,
+ * passe automatiquement au bon Java (téléchargé si besoin). Retourne le serveur à jour.
+ * Un Java plus récent que la recommandation, choisi à la main, est gardé.
+ */
+export async function ensureServerJava(server, log) {
+  const rec = recommendedJava(server.mcVersion);
+  if (!rec) return server;
+  const current = await javaVersion(server.javaPath);
+  if (current && current >= rec) return server;
+  log(t('java_switch', { current: current ? `Java ${current}` : server.javaPath, version: rec, mc: server.mcVersion }));
+  const javaPath = await ensureJavaFor(server.mcVersion, log);
+  if (!javaPath) return server;
+  log(t('java_used', { path: javaPath }));
+  return updateServer(server.id, { javaPath }) || server;
 }

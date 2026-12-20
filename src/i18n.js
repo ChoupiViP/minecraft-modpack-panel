@@ -53,6 +53,7 @@ export const messages = {
     java_installed: '✔ Java {version} installé : {path}',
     java_required: "Java {version} est requis pour Minecraft {mc} et n'est pas installé : téléchargement automatique.",
     java_used: 'Java utilisé : {path}',
+    java_switch: '{current} ne convient pas à Minecraft {mc} : passage automatique à Java {version}.',
     java_auto_failed: "⚠ Impossible d'installer Java automatiquement ({error}). Choisis-le à la main dans les réglages.",
     java_recommended: 'ℹ Java {version} recommandé pour Minecraft {mc}.',
     // Installation
@@ -200,6 +201,7 @@ export const messages = {
     java_installed: '✔ Java {version} installed: {path}',
     java_required: 'Java {version} is required for Minecraft {mc} and is not installed: downloading it automatically.',
     java_used: 'Using Java: {path}',
+    java_switch: '{current} does not fit Minecraft {mc}: switching to Java {version} automatically.',
     java_auto_failed: '⚠ Could not install Java automatically ({error}). Pick it manually in the settings.',
     java_recommended: 'ℹ Java {version} is recommended for Minecraft {mc}.',
     loader_installing: 'Installing loader {kind} {version} (Minecraft {mc})...',
