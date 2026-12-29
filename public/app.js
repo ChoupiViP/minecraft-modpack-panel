@@ -925,6 +925,7 @@ async function loadMods(id) {
       <select id="mod-filter">${['all', 'enabled', 'disabled', 'client']
         .map((f) => `<option value="${f}" ${f === modsView.filter ? 'selected' : ''}>${t('mods.filter' + f[0].toUpperCase() + f.slice(1))}</option>`)
         .join('')}</select>
+      <button class="btn" id="mod-disable-client" title="${esc(t('mods.disableClientTitle'))}" ${dis}>${t('mods.disableClient')}</button>
       <label class="btn primary ${dis}" id="mod-upload-label">${t('mods.upload')}
         <input type="file" id="mod-upload" accept=".jar" multiple hidden ${dis}></label>
     </div>
@@ -939,6 +940,14 @@ async function loadMods(id) {
   $('#mod-filter').addEventListener('change', (e) => {
     modsView.filter = e.target.value;
     renderModList();
+  });
+  $('#mod-disable-client').addEventListener('click', async (e) => {
+    e.target.disabled = true; // plusieurs secondes sur un gros modpack
+    const r = await act(() => api(`/servers/${id}/mods/disable-client`, { method: 'POST' }));
+    if (r) {
+      toast(r.disabled.length ? t('mods.clientDisabled', { n: r.disabled.length, names: r.disabled.join(', ') }) : t('mods.clientNone'));
+      await loadMods(id);
+    } else e.target.disabled = false;
   });
   $('#mod-upload').addEventListener('change', (e) => uploadMods(id, [...e.target.files]));
   const list = $('#mod-list');

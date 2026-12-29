@@ -4,6 +4,7 @@ import fsp from 'node:fs/promises';
 import path from 'node:path';
 import * as cf from './curseforge.js';
 import { findClientOnly } from './modrinth.js';
+import { disableClientMods } from './mods.js';
 import { TMP_DIR, updateServer } from './store.js';
 import { ensureJavaFor } from './java.js';
 import { t, err } from './i18n.js';
@@ -136,12 +137,19 @@ async function fetchFiles(ids) {
  * vérification sur Modrinth (si le site ne répond pas, le tri CurseForge suffit).
  */
 async function keepServerMods(missing, byFile, byMod) {
-  const items = missing.map((m) => ({ fileId: m.fileId, info: byFile.get(m.fileId), mod: byMod.get(m.modId), m }));
-  const kept = items.filter(({ m, info, mod }) =>
-    isServerMod({ fileName: m.fileName || info?.fileName, gameVersions: info?.gameVersions, classId: mod?.classId }),
-  );
-  const clientOnly = await findClientOnly(kept).catch(() => new Set());
-  return kept.filter((it) => !clientOnly.has(it.fileId)).map((it) => it.m);
+  const kept = missing.filter((m) => {
+    const info = byFile.get(m.fileId);
+    return isServerMod({ fileName: m.fileName || info?.fileName, gameVersions: info?.gameVersions, classId: byMod.get(m.modId)?.classId });
+  });
+  const clientOnly = await findClientOnly(
+    kept.map((m) => ({
+      key: m,
+      sha1: byFile.get(m.fileId)?.hashes?.find((h) => h.algo === cf.HASH_SHA1)?.value,
+      slug: byMod.get(m.modId)?.slug,
+      name: byMod.get(m.modId)?.name,
+    })),
+  ).catch(() => new Set());
+  return kept.filter((m) => !clientOnly.has(m));
 }
 
 /**
@@ -189,6 +197,12 @@ async function downloadMods(files, dir, log) {
     done++;
     if (done % 10 === 0 || done === wanted.length) log(`  ${done}/${wanted.length}`);
   });
+
+  // Mods réservés aux joueurs : désactivés, car certains empêchent le serveur de démarrer
+  const tagged = infos.filter((f) => !isServerMod({ gameVersions: f.gameVersions })).map((f) => f.fileName);
+  for (const m of await disableClientMods({ dir }, { tagged, offlineOk: true })) {
+    log(t('mod_client_disabled', { name: m.name || m.fileName, file: `(${m.fileName})` }));
+  }
 
   if (missing.length) {
     const mods = await cf.getMods([...new Set(missing.map((m) => m.modId))]).catch(() => []);
