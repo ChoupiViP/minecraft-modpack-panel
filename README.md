@@ -1,3 +1,5 @@
+<img src="public/logo.svg" alt="" width="96" height="96">
+
 # Minecraft Modpack Panel
 
 **English** · [Français](README.fr.md)

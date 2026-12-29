@@ -1523,7 +1523,7 @@ async function renderAuth(mode) {
     </form>`;
   }
   main.innerHTML = `<div class="auth-box">
-    <div class="row"><div class="brand">⛏ Modpack Panel</div><span class="spacer"></span>${langs}</div>
+    <div class="row"><div class="brand"><img src="logo.svg" alt="" width="26" height="26"> <span>Modpack Panel</span></div><span class="spacer"></span>${langs}</div>
     <h1>${title}</h1>${help ? `<p class="muted">${help}</p>` : ''}${body}</div>`;
   main.querySelectorAll('[data-lang]').forEach((b) => b.addEventListener('click', () => b.dataset.lang !== getLang() && changeLang(b.dataset.lang)));
   $('#to-login')?.addEventListener('click', () => {

@@ -144,7 +144,7 @@ if (-not (Test-Path $config)) {
 # ---------- 5. Raccourcis ----------
 Step (T 'Raccourcis' 'Shortcuts')
 $launcher = Join-Path $Dir 'start-panel.cmd'
-$icon = (Get-Command node).Source
+$icon = Join-Path $Dir 'public\favicon.ico'
 $desktop = [Environment]::GetFolderPath('Desktop')
 $programs = Join-Path ([Environment]::GetFolderPath('StartMenu')) 'Programs'
 New-Shortcut (Join-Path $desktop "$AppName.lnk") $launcher $Dir $icon
