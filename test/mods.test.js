@@ -4,7 +4,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import archiver from 'archiver';
-import { parseModMeta, listMods, setModEnabled, deleteMod, addMod } from '../src/mods.js';
+import { parseModMeta, listMods, setModEnabled, deleteMod, addMod, disableClientMods } from '../src/mods.js';
 
 /** Construit un faux .jar (zip) contenant les fichiers donnés. */
 function makeJar(file, entries) {
@@ -101,4 +101,42 @@ test('refuse les noms de fichiers dangereux', async () => {
   for (const name of ['../evil.jar', '..\\evil.jar', 'mods/x.jar', 'x.exe', 'C:x.jar']) {
     await assert.rejects(deleteMod(server, name), `${name} devrait être refusé`);
   }
+});
+
+test('désactive les mods réservés aux joueurs, sauf ceux dont le serveur a besoin', async (t) => {
+  const dir = tempDir('server-');
+  const server = { id: 'test-client', dir };
+  fs.mkdirSync(path.join(dir, 'mods'));
+  const mod = (id, name, deps = []) =>
+    makeJar(path.join(dir, 'mods', `${id}.jar`), {
+      'META-INF/mods.toml': `[[mods]]\nmodId="${id}"\ndisplayName="${name}"\n${deps
+        .map(([dep, side]) => `[[dependencies.${id}]]\n\tmodId="${dep}" #requis\n\tmandatory=true\n\tside="${side}"\n`)
+        .join('')}`,
+    });
+  await mod('oculus', 'Oculus');
+  await mod('watermedia', 'WaterMedia');
+  await mod('waterframes', 'WaterFrames', [['creativecore', 'BOTH'], ['watermedia', 'CLIENT']]);
+  await mod('creativecore', 'CreativeCore');
+  await mod('athena', 'Athena', [['clientlib', 'BOTH']]);
+  await mod('clientlib', 'Client Lib');
+  await mod('needsathena', 'Needs Athena', [['athena', 'BOTH']]);
+  await mod('tagged', 'Tagged');
+
+  const unsupported = ['oculus', 'watermedia', 'athena', 'clientlib'];
+  const titles = { oculus: 'Oculus', watermedia: 'WATERMeDIA: Multimedia API', athena: 'Athena', clientlib: 'Client Lib' };
+  const online = async (url) => ({
+    ok: true,
+    json: async () => (String(url).endsWith('/version_files') ? {} : unsupported.map((slug) => ({ id: slug, slug, title: titles[slug], server_side: 'unsupported' }))),
+  });
+  const fetchMock = t.mock.method(globalThis, 'fetch', async () => {
+    throw new Error('hors ligne');
+  });
+  await assert.rejects(disableClientMods(server), /Modrinth/);
+  assert.equal((await listMods(server)).filter((m) => !m.enabled).length, 0);
+  assert.deepEqual((await disableClientMods(server, { tagged: ['tagged.jar'], offlineOk: true })).map((m) => m.modId), ['tagged']);
+
+  fetchMock.mock.mockImplementation(online);
+  await disableClientMods(server);
+  const off = (await listMods(server)).filter((m) => !m.enabled).map((m) => m.modId).sort();
+  assert.deepEqual(off, ['oculus', 'tagged', 'watermedia'], 'Athena et sa bibliothèque restent : un mod serveur les exige');
 });

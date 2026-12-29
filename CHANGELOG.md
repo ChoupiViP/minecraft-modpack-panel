@@ -10,9 +10,12 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/) and the p
 - **Easy Windows install**: `install.ps1` (one PowerShell line) or `install-windows.cmd` (double-click) installs Node.js if needed, the panel and its dependencies, asks whether to open the panel to the local network, and creates Desktop and Start menu shortcuts. `start-panel.cmd` starts the panel and opens the browser. Running the installer again updates the panel and keeps `data/`.
 - **Discord bot link** (Settings → Discord bot) for [minecraft-modpack-panel-bot](https://github.com/ChoupiViP/minecraft-modpack-panel-bot): limited-access bot key (`Bearer`, only servers, start/stop/restart, console and bot settings; regenerating it disconnects the bot), bot settings stored in `data/bot.json`, signal sent to the bot every 5 minutes with the panel's address.
 - **Cloudflare tunnel** (optional): `cloudflared` is downloaded automatically and makes the panel reachable over HTTPS without opening a port, with a temporary `trycloudflare.com` address or a fixed address on your own domain (named tunnel token). Requires the owner account.
+- **Logo**: shown in the sidebar, on the sign-in page, in the browser tab and on the Windows shortcuts.
 - **Game core load** (Performance tab): tile and one-hour chart showing how much of each 50 ms tick Minecraft's main thread uses. Above 100% the server lags, even when the CPU of the whole machine looks low.
 
 ### Fixed
+- The list of mods to download manually no longer includes files the server doesn't need: resource packs, shaders and client-only mods (according to CurseForge tags and Modrinth). Lists of already installed servers are cleaned up when the panel starts.
+- Client-only mods that keep a server from starting (Oculus, WaterMedia...) are now disabled when a server is built from a client pack. On an already installed server, use **Mods → Disable client-only mods**. Mods that a server mod depends on are left enabled.
 - The Performance tab said "cores" for what are the processor's threads (an i5-13400F has 10 cores and 16 threads).
 - Minecraft versions numbered by year (26.1 and newer) were given Java 8, so servers such as NeoForge 26.1.2 failed to start (`impossible de trouver ou charger la classe principale @libraries/...`). They now get Java 25.
 - Before starting a server (button, restart, schedule, start with the panel), the panel checks its Java: if it is missing or too old for the server's Minecraft version, the right Java is used instead and downloaded if needed.

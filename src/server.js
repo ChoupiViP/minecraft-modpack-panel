@@ -9,13 +9,13 @@ import * as store from './store.js';
 import * as cf from './curseforge.js';
 import * as pm from './process-manager.js';
 import * as backups from './backups.js';
-import { installPack } from './installer.js';
+import { installPack, refreshMissingMods } from './installer.js';
 import { t, err } from './i18n.js';
 import { readProperties, setProperties } from './util.js';
 import { findJavaInstalls, recommendedJava, installJava, javaJobs, javaEvents, ensureServerJava } from './java.js';
 import { getPlayers, playerAction } from './players.js';
 import { startStats, stopStats, statsEvents, systemInfo, tpsCommand } from './stats.js';
-import { listMods, setModEnabled, deleteMod, addMod } from './mods.js';
+import { listMods, setModEnabled, deleteMod, addMod, disableClientMods } from './mods.js';
 import { normalizeSchedules, nextRun, startScheduler } from './scheduler.js';
 import * as files from './files.js';
 import { listCrashes, latestCrash } from './crashes.js';
@@ -443,6 +443,11 @@ app.get('/api/servers/:id/mods', wrap(async (req, res) => {
   const s = serverOr404(req);
   res.json({ mods: await listMods(s), running: Boolean(pm.getInstance(s.id).proc) });
 }));
+app.post('/api/servers/:id/mods/disable-client', wrap(async (req, res) => {
+  const s = serverOr404(req);
+  if (pm.getInstance(s.id).proc || pm.isBusy(s.id)) throw err('stop_before_mods', {}, 409);
+  res.json({ disabled: (await disableClientMods(s)).map((m) => m.name || m.fileName) });
+}));
 app.post('/api/servers/:id/mods/:file/toggle', wrap(async (req, res) => {
   res.json({ fileName: await setModEnabled(serverOr404(req), req.params.file, Boolean(req.body?.enabled)) });
 }));
@@ -607,6 +612,8 @@ store
 startStats();
 startScheduler();
 botlink.startBotLink(PORT);
+// Listes de mods manquants créées avant le tri serveur / joueurs (hors ligne : nouvel essai au prochain démarrage)
+for (const s of store.listServers()) refreshMissingMods(s).catch(() => {});
 
 httpServer.listen(PORT, HOST, () => {
   console.log(t('panel_ready', { url: `http://${HOST === '0.0.0.0' ? 'localhost' : HOST}:${PORT}` }));
