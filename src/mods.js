@@ -2,8 +2,10 @@
 import fs from 'node:fs';
 import fsp from 'node:fs/promises';
 import path from 'node:path';
+import crypto from 'node:crypto';
 import yauzl from 'yauzl';
 import { getInstance } from './process-manager.js';
+import { findClientOnly } from './modrinth.js';
 import { err } from './i18n.js';
 
 const META_FILES = [
@@ -51,6 +53,17 @@ function tomlValue(section, key) {
   return m[1].replace(/^("""|'''|"|')|("""|'''|"|')$/g, '').trim();
 }
 
+/** Identifiants des mods exigés côté serveur par un mods.toml (dépendances « CLIENT » exclues). */
+function tomlRequires(toml) {
+  const ids = [];
+  for (const block of toml.replace(/^\s*#.*$/gm, '').split(/^\s*\[\[\s*dependencies/m).slice(1)) {
+    const section = block.split(/^\s*\[/m)[0];
+    const required = /^\s*mandatory\s*=\s*true/m.test(section) || tomlValue(section, 'type')?.toLowerCase() === 'required';
+    if (required && tomlValue(section, 'side')?.toUpperCase() !== 'CLIENT') ids.push(tomlValue(section, 'modId'));
+  }
+  return ids.filter(Boolean);
+}
+
 /** Extrait nom / version / description à partir des fichiers de métadonnées d'un mod. */
 export function parseModMeta(entries) {
   const manifestVersion = entries.get('META-INF/MANIFEST.MF')?.match(/^Implementation-Version:\s*(.+)$/m)?.[1]?.trim();
@@ -67,6 +80,7 @@ export function parseModMeta(entries) {
         description: typeof j.description === 'string' ? j.description : '',
         authors: (j.authors || []).map((a) => (typeof a === 'string' ? a : a?.name)).filter(Boolean),
         clientOnly: j.environment === 'client',
+        requires: Object.keys(j.depends || {}),
       };
     } catch {
       /* JSON invalide : on essaie les autres formats */
@@ -108,6 +122,7 @@ export function parseModMeta(entries) {
       description: (tomlValue(section, 'description') || '').replace(/\s+/g, ' ').trim(),
       authors: authors ? [authors] : [],
       clientOnly: false,
+      requires: tomlRequires(toml),
     };
   }
 
@@ -182,6 +197,38 @@ export async function setModEnabled(server, fileName, enabled) {
   if (target === fileName) return fileName;
   await fsp.rename(from, path.join(modsDir(server), target));
   return target;
+}
+
+const sha1File = async (file) => crypto.createHash('sha1').update(await fsp.readFile(file)).digest('hex');
+
+/**
+ * Désactive (.jar.disabled) les mods réservés aux joueurs, d'après leurs métadonnées, Modrinth et
+ * `tagged` (noms de fichiers marqués « Client » sur CurseForge). Un mod dont un autre mod actif a
+ * besoin côté serveur est laissé en place. `offlineOk` : continue si Modrinth ne répond pas.
+ */
+export async function disableClientMods(server, { tagged = [], offlineOk = false } = {}) {
+  const mods = (await listMods(server)).filter((m) => m.enabled);
+  const items = [];
+  for (const m of mods) {
+    items.push({ key: m.fileName, sha1: await sha1File(path.join(modsDir(server), m.fileName)), slug: m.modId, name: m.name });
+  }
+  const found = await findClientOnly(items).catch((e) => {
+    if (offlineOk) return new Set();
+    throw err('modrinth_unreachable', { error: e.message }, 502);
+  });
+  const isClient = (m) => m.clientOnly || tagged.includes(m.fileName) || found.has(m.fileName);
+
+  let targets = mods.filter(isClient);
+  for (let before = -1; before !== targets.length; ) {
+    before = targets.length;
+    const needed = new Set(mods.filter((m) => !targets.includes(m)).flatMap((m) => m.requires || []));
+    targets = targets.filter((m) => !needed.has(m.modId));
+  }
+  for (const m of targets) {
+    const file = path.join(modsDir(server), m.fileName);
+    await fsp.rename(file, `${file}.disabled`);
+  }
+  return targets;
 }
 
 export async function deleteMod(server, fileName) {

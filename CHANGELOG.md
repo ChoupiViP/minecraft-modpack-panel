@@ -13,6 +13,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/) and the p
 - **Logo**: shown in the sidebar, on the sign-in page, in the browser tab and on the Windows shortcuts.
 
 ### Fixed
+- The list of mods to download manually no longer includes files the server doesn't need: resource packs, shaders and client-only mods (according to CurseForge tags and Modrinth). Lists of already installed servers are cleaned up when the panel starts.
+- Client-only mods that keep a server from starting (Oculus, WaterMedia...) are now disabled when a server is built from a client pack. On an already installed server, use **Mods → Disable client-only mods**. Mods that a server mod depends on are left enabled.
 - Minecraft versions numbered by year (26.1 and newer) were given Java 8, so servers such as NeoForge 26.1.2 failed to start (`impossible de trouver ou charger la classe principale @libraries/...`). They now get Java 25.
 - Before starting a server (button, restart, schedule, start with the panel), the panel checks its Java: if it is missing or too old for the server's Minecraft version, the right Java is used instead and downloaded if needed.
 
