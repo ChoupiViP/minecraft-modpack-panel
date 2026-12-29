@@ -14,7 +14,7 @@ A lightweight, self-hosted web panel to create and manage **modded Minecraft ser
 - **Live console** over WebSocket, with command history (↑/↓).
 - **Controls**: start, graceful stop, restart and kill. The server restarts automatically after a crash.
 - **Players**: online list, op/deop, kick, ban/unban, whitelist, game mode and returning players.
-- **Performance**: live CPU, RAM and TPS with one-hour charts and lag warnings. TPS is read with `forge tps`, `neoforge tps` or `tick query` (1.20.3+), without cluttering the console.
+- **Performance**: live CPU, game core load (main thread), RAM and TPS with one-hour charts and lag warnings. TPS is read with `forge tps`, `neoforge tps` or `tick query` (1.20.3+), without cluttering the console.
 - **Mods**: list installed mods with their real name and version, enable/disable one in a click (handy when a mod crashes the server), add `.jar` files by drag and drop, and spot *client-only* mods.
 - **Scheduled tasks**: nightly restart with in-game warnings (5 min and 1 min before), scheduled start/stop/backup/command, per day of the week.
 - **File manager**: browse the server folder, edit configs (`.toml`, `.json`, `.cfg`…) in the browser, upload, download and delete files.

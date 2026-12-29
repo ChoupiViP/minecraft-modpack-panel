@@ -1,7 +1,7 @@
 import './setup.js';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { parseTps, tpsCommand } from '../src/stats.js';
+import { mainLoad, parseTps, tpsCommand } from '../src/stats.js';
 import { recommendedJava } from '../src/java.js';
 
 test('TPS : sortie de "forge tps"', () => {
@@ -27,6 +27,14 @@ test('TPS : sortie vanilla de "tick query" (plafonnée à la cible)', () => {
 test('TPS : virgule décimale et sortie inconnue', () => {
   assert.equal(parseTps(['Overall: Mean tick time: 2,5 ms. Mean TPS: 19,8']).tps, 19.8);
   assert.equal(parseTps(['Unknown or incomplete command']), null);
+});
+
+test('charge du thread principal : part des 50 ms de chaque tick', () => {
+  assert.equal(mainLoad(22.3), 45);
+  assert.equal(mainLoad(50), 100);
+  assert.equal(mainLoad(80), 160);
+  assert.equal(mainLoad(0), 0);
+  assert.equal(mainLoad(null), null);
 });
 
 test('commande TPS selon le loader et la version', () => {

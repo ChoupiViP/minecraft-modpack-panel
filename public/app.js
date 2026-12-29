@@ -765,6 +765,12 @@ function tpsLevel(tps) {
   return { cls: 'crit', icon: '✕', label: t('perf.crit') };
 }
 
+/** Charge du thread principal (100 % = les 50 ms du tick sont toutes utilisées). */
+function mainLevel(load) {
+  if (load == null) return '';
+  return load >= 100 ? 'st-crit' : load >= 80 ? 'st-warn' : 'st-good';
+}
+
 function perfBadges(s) {
   const st = s.runtime.stats;
   if (!st || !['running', 'starting'].includes(s.runtime.status)) return '';
@@ -784,6 +790,7 @@ async function tabPerf(s) {
     <div class="tiles" id="perf-tiles"></div>
     <div class="charts">
       <div class="card"><div class="chart-title">CPU <span class="muted small">${t('perf.cpuChart', { n: data.system.cores })}</span></div><div class="chart" id="ch-cpu"></div></div>
+      <div class="card"><div class="chart-title">${t('perf.main')} <span class="muted small">${t('perf.mainChart')}</span></div><div class="chart" id="ch-main"></div></div>
       <div class="card"><div class="chart-title">${t('perf.ram')} <span class="muted small">${t('perf.ramChart')}</span></div><div class="chart" id="ch-ram"></div></div>
       <div class="card"><div class="chart-title">TPS <span class="muted small">${t('perf.tpsChart')}</span></div><div class="chart" id="ch-tps"></div></div>
     </div>
@@ -809,8 +816,12 @@ function renderPerf() {
   const tpsSub = lvl
     ? `${lvl.icon} ${lvl.label}${last.mspt != null ? ` · ${last.mspt} ms/tick` : ''}`
     : perf.tpsAvailable ? t('perf.measuring') : t('perf.tpsNA');
+  const mainSub = last?.main != null
+    ? t('perf.mainSub', { ms: last.mspt })
+    : perf.tpsAvailable ? t('perf.measuring') : t('perf.tpsNA');
   $('#perf-tiles').innerHTML = running && last
     ? tile('CPU', `${last.cpu}%`, t('perf.cores', { n: perf.system.cores })) +
+      tile(t('perf.main'), last.main != null ? `${last.main}%` : '—', mainSub, mainLevel(last.main)) +
       tile(t('perf.ram'), fmtRam(last.ram), t('perf.ramSub', { max: fmtRam(perf.ramMax), free: fmtRam(last.sysFree) })) +
       tile('TPS', last.tps ?? '—', tpsSub, lvl ? 'st-' + lvl.cls : '') +
       tile(t('perf.players'), last.players, t('perf.lags', { n: lags }))
@@ -818,13 +829,18 @@ function renderPerf() {
 
   lineChart($('#ch-cpu'), { samples: perf.samples, key: 'cpu', max: 100, fmt: (v) => `${Math.round(v)}%` });
   lineChart($('#ch-ram'), { samples: perf.samples, key: 'ram', ref: perf.ramMax, fmt: fmtRam });
-  if (perf.tpsAvailable) lineChart($('#ch-tps'), { samples: perf.samples, key: 'tps', max: 20, fmt: (v) => (Math.round(v * 10) / 10).toString() });
-  else $('#ch-tps').innerHTML = `<div class="chart-empty">${esc(t('perf.tpsUnsupported'))}</div>`;
+  if (perf.tpsAvailable) {
+    const mainPeak = Math.max(...perf.samples.map((p) => p.main ?? 0), 0);
+    lineChart($('#ch-main'), { samples: perf.samples, key: 'main', max: mainPeak > 100 ? niceCeil(mainPeak) : 100, ref: 100, label: t('perf.main'), fmt: (v) => `${Math.round(v)}%` });
+    lineChart($('#ch-tps'), { samples: perf.samples, key: 'tps', max: 20, fmt: (v) => (Math.round(v * 10) / 10).toString() });
+  } else {
+    for (const id of ['#ch-main', '#ch-tps']) $(id).innerHTML = `<div class="chart-empty">${esc(t('perf.tpsUnsupported'))}</div>`;
+  }
   $('#perf-note').textContent = t('perf.note');
 }
 
 /** Graphique en ligne SVG minimal avec infobulle au survol / toucher. */
-function lineChart(el, { samples, key, max, ref, fmt }) {
+function lineChart(el, { samples, key, max, ref, fmt, label = key.toUpperCase() }) {
   if (!el) return;
   const pts = samples.filter((p) => p[key] != null);
   if (pts.length < 2) {
@@ -855,7 +871,7 @@ function lineChart(el, { samples, key, max, ref, fmt }) {
   const hhmm = (tm) => fmtTime(tm, { hour: '2-digit', minute: '2-digit' });
   const refLine = ref ? `<line x1="${pad.l}" x2="${W - pad.r}" y1="${y(ref)}" y2="${y(ref)}" class="ref"/>` : '';
   el.innerHTML = `
-    <svg width="${W}" height="${H}" role="img" aria-label="${esc(t('perf.chartLabel', { k: key.toUpperCase() }))}">
+    <svg width="${W}" height="${H}" role="img" aria-label="${esc(t('perf.chartLabel', { k: label }))}">
       ${grid}${refLine}
       <text x="${pad.l}" y="${H - 6}" class="axis">${hhmm(t0)}</text>
       <text x="${W - pad.r}" y="${H - 6}" text-anchor="end" class="axis">${hhmm(t1)}</text>
