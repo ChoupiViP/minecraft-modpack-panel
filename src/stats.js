@@ -10,6 +10,7 @@ import { lineSplitter } from './util.js';
 export const statsEvents = new EventEmitter();
 const SAMPLE_MS = 5_000;
 const TPS_MS = 30_000;
+const TICK_BUDGET_MS = 50; // 20 ticks par seconde
 const HISTORY = 720; // 1 heure à 5 s
 const CORES = os.cpus().length;
 
@@ -35,6 +36,7 @@ function onSnapshot(snapshot, t) {
       ram: Math.round(cur.rss / 1048576),
       tps: inst.tps,
       mspt: inst.mspt,
+      main: mainLoad(inst.mspt),
       players: inst.players.size,
       sysFree: Math.round(os.freemem() / 1048576),
     };
@@ -142,6 +144,15 @@ export function parseTps(lines) {
     return { mspt, tps: Math.min(target, 1000 / Math.max(mspt, 0.001)) };
   }
   return null;
+}
+
+/**
+ * Charge du thread principal, celui qui fait tourner le jeu : part des 50 ms de chaque tick réellement
+ * occupée, en %. Au-dessus de 100 le serveur prend du retard. On ne mesure pas un cœur physique, car
+ * le système déplace ce thread d'un cœur à l'autre.
+ */
+export function mainLoad(mspt) {
+  return mspt == null ? null : Math.round((mspt / TICK_BUDGET_MS) * 100);
 }
 
 async function pollTps() {
