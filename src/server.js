@@ -9,7 +9,7 @@ import * as store from './store.js';
 import * as cf from './curseforge.js';
 import * as pm from './process-manager.js';
 import * as backups from './backups.js';
-import { installPack } from './installer.js';
+import { installPack, refreshMissingMods } from './installer.js';
 import { t, err } from './i18n.js';
 import { readProperties, setProperties } from './util.js';
 import { findJavaInstalls, recommendedJava, installJava, javaJobs, javaEvents, ensureServerJava } from './java.js';
@@ -607,6 +607,8 @@ store
 startStats();
 startScheduler();
 botlink.startBotLink(PORT);
+// Listes de mods manquants créées avant le tri serveur / joueurs (hors ligne : nouvel essai au prochain démarrage)
+for (const s of store.listServers()) refreshMissingMods(s).catch(() => {});
 
 httpServer.listen(PORT, HOST, () => {
   console.log(t('panel_ready', { url: `http://${HOST === '0.0.0.0' ? 'localhost' : HOST}:${PORT}` }));

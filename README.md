@@ -164,7 +164,7 @@ The panel installs the required version into `data/java/` when it installs a mod
 
 - Some CurseForge API keys are not allowed to use full search or to list every version of a modpack. The panel then shows the featured modpacks and accepts a **project ID** (shown in the “About Project” box of the modpack page); versions come from the modpack's latest files.
 
-- Some mod authors don't allow downloads through the CurseForge API. These mods are listed with a link so you can download them manually.
+- Some mod authors don't allow downloads through the CurseForge API. The ones the server needs are listed with a link so you can download them manually (resource packs and client-only mods, according to CurseForge and Modrinth, are left out).
 - When a server is built from a client pack, a *client-only* mod may crash it. If that happens, remove the mod from the `mods` folder.
 - Packs that rely on *ServerStarter* or unusual install scripts may need manual steps.
 - TPS can't be measured automatically on Fabric before 1.20.3, because there is no built-in command.
@@ -188,6 +188,7 @@ src/users.js            accounts, sessions, invitations and permissions
 src/botlink.js          Discord bot link (bot key, Cloudflare tunnel, bot settings)
 src/java.js             Java detection and download (Adoptium)
 src/curseforge.js       CurseForge API client
+src/modrinth.js         client-only mod lookup on Modrinth
 src/i18n.js             backend messages (FR / EN)
 public/                 web UI (plain HTML/CSS/JS, no build step)
 public/i18n.js          UI translations (FR / EN)

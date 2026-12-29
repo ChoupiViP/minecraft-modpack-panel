@@ -9,6 +9,7 @@ import { err } from './i18n.js';
 const BASE = 'https://api.curseforge.com/v1';
 const GAME_MINECRAFT = 432;
 const CLASS_MODPACK = 4471;
+export const CLASS_MOD = 6;
 const RESTRICTED = Symbol('restricted');
 
 async function cf(pathAndQuery, { method = 'GET', body, allowRestricted = false } = {}) {

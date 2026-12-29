@@ -3,6 +3,7 @@ import fs from 'node:fs';
 import fsp from 'node:fs/promises';
 import path from 'node:path';
 import * as cf from './curseforge.js';
+import { findClientOnly } from './modrinth.js';
 import { TMP_DIR, updateServer } from './store.js';
 import { ensureJavaFor } from './java.js';
 import { t, err } from './i18n.js';
@@ -112,12 +113,56 @@ async function runInstaller(dir, jar, javaPath, log) {
   await fsp.rm(path.join(dir, jar), { force: true });
 }
 
+/**
+ * Un fichier du pack est-il un mod utile au serveur ? Écarte les packs de textures, shaders, etc.
+ * et les mods que leur auteur a marqués « Client » sans « Server » sur CurseForge.
+ * Dans le doute (aucune indication), le fichier est considéré comme utile.
+ */
+export function isServerMod({ fileName, gameVersions, classId }) {
+  if (fileName && !fileName.toLowerCase().endsWith('.jar')) return false;
+  if (classId && classId !== cf.CLASS_MOD) return false;
+  const tags = (gameVersions || []).map((v) => v.toLowerCase());
+  return !tags.includes('client') || tags.includes('server');
+}
+
+async function fetchFiles(ids) {
+  const infos = [];
+  for (let i = 0; i < ids.length; i += 500) infos.push(...(await cf.getFiles(ids.slice(i, i + 500))));
+  return infos;
+}
+
+/**
+ * Garde, parmi des fichiers manquants, ceux qui servent au serveur : tri d'après CurseForge, puis
+ * vérification sur Modrinth (si le site ne répond pas, le tri CurseForge suffit).
+ */
+async function keepServerMods(missing, byFile, byMod) {
+  const items = missing.map((m) => ({ fileId: m.fileId, info: byFile.get(m.fileId), mod: byMod.get(m.modId), m }));
+  const kept = items.filter(({ m, info, mod }) =>
+    isServerMod({ fileName: m.fileName || info?.fileName, gameVersions: info?.gameVersions, classId: mod?.classId }),
+  );
+  const clientOnly = await findClientOnly(kept).catch(() => new Set());
+  return kept.filter((it) => !clientOnly.has(it.fileId)).map((it) => it.m);
+}
+
+/**
+ * Applique ce tri aux serveurs installés avant son ajout. `missingChecked` évite de
+ * réinterroger CurseForge et Modrinth à chaque démarrage.
+ */
+export async function refreshMissingMods(server) {
+  const before = server.missingMods;
+  if (!before?.length || server.missingChecked) return;
+  const [infos, mods] = await Promise.all([
+    fetchFiles(before.map((m) => m.fileId)),
+    cf.getMods([...new Set(before.map((m) => m.modId))]),
+  ]);
+  const missingMods = await keepServerMods(before, new Map(infos.map((f) => [f.id, f])), new Map(mods.map((m) => [m.id, m])));
+  if (server.missingMods !== before) return; // réinstallation terminée entre-temps
+  updateServer(server.id, { missingMods, missingChecked: true });
+}
+
 async function downloadMods(files, dir, log) {
   const wanted = files.filter((f) => f.required !== false);
-  const infos = [];
-  for (let i = 0; i < wanted.length; i += 500) {
-    infos.push(...(await cf.getFiles(wanted.slice(i, i + 500).map((f) => f.fileID))));
-  }
+  const infos = await fetchFiles(wanted.map((f) => f.fileID));
   const byId = new Map(infos.map((f) => [f.id, f]));
   const modsDir = path.join(dir, 'mods');
   await fsp.mkdir(modsDir, { recursive: true });
@@ -148,12 +193,14 @@ async function downloadMods(files, dir, log) {
   if (missing.length) {
     const mods = await cf.getMods([...new Set(missing.map((m) => m.modId))]).catch(() => []);
     const byMod = new Map(mods.map((m) => [m.id, m]));
+    const needed = await keepServerMods(missing, byId, byMod);
     for (const m of missing) {
       const mod = byMod.get(m.modId);
       m.name = mod?.name || `Projet ${m.modId}`;
       m.url = mod?.links?.websiteUrl ? `${mod.links.websiteUrl}/files/${m.fileId}` : null;
-      log(t('mod_not_downloadable', { name: m.name, file: m.fileName ? `(${m.fileName})` : '' }));
+      log(t(needed.includes(m) ? 'mod_not_downloadable' : 'mod_not_for_server', { name: m.name, file: m.fileName ? `(${m.fileName})` : '' }));
     }
+    return needed;
   }
   return missing;
 }
@@ -243,7 +290,7 @@ export async function installPack(server, log) {
     });
 
     log(t('install_done', { loader: loaderId || launch.type, mc: mcVersion || '?' }));
-    return { mcVersion, loader: loaderId || launch.type, missingMods };
+    return { mcVersion, loader: loaderId || launch.type, missingMods, missingChecked: true };
   } finally {
     await fsp.rm(tmp, { recursive: true, force: true }).catch(() => {});
   }

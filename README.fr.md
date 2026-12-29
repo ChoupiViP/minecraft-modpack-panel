@@ -154,7 +154,7 @@ Le panel installe la version requise dans `data/java/` à l'installation d'un mo
 
 - Certaines clés API CurseForge n'ont pas le droit d'utiliser la recherche complète ni de lister toutes les versions d'un modpack. Le panel affiche alors les modpacks mis en avant et accepte un **ID de projet** (encadré « About Project » de la page du modpack) ; les versions proposées sont les dernières du modpack.
 
-- Certains auteurs interdisent le téléchargement de leurs mods via l'API CurseForge. Ces mods sont listés avec un lien pour les télécharger à la main.
+- Certains auteurs interdisent le téléchargement de leurs mods via l'API CurseForge. Ceux qui sont utiles au serveur sont listés avec un lien pour les télécharger à la main (les packs de textures et les mods réservés aux joueurs, d'après CurseForge et Modrinth, sont écartés).
 - Quand le serveur est construit depuis un pack client, un mod « client only » peut le faire planter. Dans ce cas, retire-le du dossier `mods`.
 - Les packs qui utilisent *ServerStarter* ou des scripts d'installation exotiques peuvent demander une intervention manuelle.
 - Le TPS n'est pas mesurable automatiquement sur Fabric avant la 1.20.3, faute de commande intégrée.

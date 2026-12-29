@@ -12,6 +12,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/) and the p
 - **Cloudflare tunnel** (optional): `cloudflared` is downloaded automatically and makes the panel reachable over HTTPS without opening a port, with a temporary `trycloudflare.com` address or a fixed address on your own domain (named tunnel token). Requires the owner account.
 
 ### Fixed
+- The list of mods to download manually no longer includes files the server doesn't need: resource packs, shaders and client-only mods (according to CurseForge tags and Modrinth). Lists of already installed servers are cleaned up when the panel starts.
 - Minecraft versions numbered by year (26.1 and newer) were given Java 8, so servers such as NeoForge 26.1.2 failed to start (`impossible de trouver ou charger la classe principale @libraries/...`). They now get Java 25.
 - Before starting a server (button, restart, schedule, start with the panel), the panel checks its Java: if it is missing or too old for the server's Minecraft version, the right Java is used instead and downloaded if needed.
 
