@@ -1,7 +1,10 @@
 import './setup.js';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import path from 'node:path';
 import { isServerMod, refreshMissingMods } from '../src/installer.js';
+import { stillMissing } from '../src/mods.js';
 import { createServer, getServer, updateServer, updateSettings } from '../src/store.js';
 
 // Les 5 fichiers réclamés pour Weebec Adventures (Forge 1.20.1) : seul Easy NPC sert au serveur.
@@ -79,4 +82,29 @@ test('mods manquants : Modrinth repère les mods client sans étiquette CurseFor
   ));
   await refreshMissingMods(getServer(id));
   assert.deepEqual(getServer(id).missingMods.map((m) => m.name), ['Easy NPC', 'Homonyme']);
+});
+
+test('mods manquants : un mod présent dans le dossier mods n\'est plus réclamé', () => {
+  const { id, dir } = createServer({ name: 'Présents', port: 25568 });
+  const names = () => stillMissing(getServer(id)).map((m) => m.name);
+  updateServer(id, {
+    missingMods: [
+      { name: 'Easy NPC', fileName: 'easy_npc_1.20.1-4.5.1.jar' },
+      { name: 'Désactivé', fileName: 'Autre.jar' },
+      { name: 'Sans fichier', fileName: null },
+    ],
+  });
+  assert.equal(names().length, 3, 'dossier mods absent');
+
+  const mods = path.join(dir, 'mods');
+  fs.mkdirSync(mods);
+  fs.writeFileSync(path.join(mods, 'easy_npc_1.20.1-4.5.0.jar'), '');
+  assert.equal(names().length, 3, 'une autre version ne compte pas');
+
+  fs.writeFileSync(path.join(mods, 'easy_npc_1.20.1-4.5.1.jar'), '');
+  fs.writeFileSync(path.join(mods, 'autre.jar.disabled'), '');
+  assert.deepEqual(names(), ['Sans fichier']);
+
+  fs.rmSync(path.join(mods, 'easy_npc_1.20.1-4.5.1.jar'));
+  assert.deepEqual(names(), ['Easy NPC', 'Sans fichier'], 'réclamé de nouveau après suppression');
 });

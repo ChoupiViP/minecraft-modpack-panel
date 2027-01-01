@@ -14,6 +14,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/) and the p
 - **Game core load** (Performance tab): tile and one-hour chart showing how much of each 50 ms tick Minecraft's main thread uses. Above 100% the server lags, even when the CPU of the whole machine looks low.
 
 ### Fixed
+- A mod to download manually is no longer requested once its file is in the `mods` folder, whether it was added from the panel or copied there by hand.
 - The list of mods to download manually no longer includes files the server doesn't need: resource packs, shaders and client-only mods (according to CurseForge tags and Modrinth). Lists of already installed servers are cleaned up when the panel starts.
 - Client-only mods that keep a server from starting (Oculus, WaterMedia...) are now disabled when a server is built from a client pack. On an already installed server, use **Mods → Disable client-only mods**. Mods that a server mod depends on are left enabled.
 - The Performance tab said "cores" for what are the processor's threads (an i5-13400F has 10 cores and 16 threads).
