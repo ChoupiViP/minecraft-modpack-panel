@@ -104,6 +104,7 @@ function renderChrome() {
   $('#nav-new').classList.toggle('hidden', !can('create'));
   $('#nav-settings').textContent = t('nav.settings');
   $('#nav-settings').classList.toggle('hidden', !can('panel'));
+  renderUpdateBadge();
   $('#sidebar-user').innerHTML = state.me
     ? `<button class="btn ghost" data-nav="users" title="${esc(isOwner() ? t('nav.users') : t('nav.account'))}">${isOwner() ? '👥' : '👤'} ${esc(state.me.username)}</button>
        <button class="btn ghost" id="logout" title="${esc(t('auth.logout'))}">⏻</button>`
@@ -169,6 +170,7 @@ async function renderSettings() {
   };
   main.innerHTML = `
     <h1>${t('settings.title')}</h1>
+    ${isOwner() ? `<h2>${t('update.title')}</h2><div class="card form" id="update-card"><p class="muted">${t('common.loading')}</p></div>` : ''}
     <form class="form" id="settings-form" style="margin-top:20px">
       <label class="field"><span>${t('settings.language')}</span>
         <select name="language">${Object.entries(LANGS)
@@ -214,6 +216,7 @@ async function renderSettings() {
     <p class="muted small">${t('java.help')}</p>
     <div class="card form"><table>${[25, 21, 17, 8].map(javaRow).join('')}</table></div>`;
   renderBotCard();
+  renderUpdateCard();
   $('#settings-form').addEventListener('submit', async (e) => {
     e.preventDefault();
     const body = Object.fromEntries(new FormData(e.target));
@@ -228,6 +231,100 @@ async function renderSettings() {
     if (ok) renderSettings();
   });
   bindJavaButtons(main);
+}
+
+// ---------- Mise à jour du panel ----------
+let panelUpdate = null; // dernier état connu
+const UPDATED_FLAG = 'panel-updated';
+
+function renderUpdateBadge() {
+  $('#nav-update').textContent = t('update.nav');
+  $('#nav-update').classList.toggle('hidden', !isOwner() || !panelUpdate?.available);
+}
+
+async function loadUpdate(fresh = false) {
+  panelUpdate = await api(`/update${fresh ? '?fresh=1' : ''}`);
+  renderUpdateBadge();
+  return panelUpdate;
+}
+
+async function renderUpdateCard(fresh = false) {
+  if (!$('#update-card')) return;
+  const u = await act(() => loadUpdate(fresh));
+  const card = $('#update-card');
+  if (!u || !card) return;
+  if (u.stage) return followUpdate();
+  const date = u.installed ? fmtDate(u.installed.date) : t('update.unknown');
+  const line = !u.supported ? t('update.git') : u.available ? t('update.available', { date: fmtDate(u.latest.date) }) : u.latest ? t('update.upToDate') : '';
+  card.innerHTML = `
+    <p style="margin-top:0">${line}<br><span class="muted small">${u.supported ? t('update.installed', { date }) : ''}</span></p>
+    ${u.error ? `<p class="err">${esc(u.error)}</p>` : ''}
+    ${u.checkError ? `<p class="err">${esc(u.checkError)}</p>` : ''}
+    ${u.supported && u.available ? `<p class="muted small">${t('update.help')} ${link(u.changesUrl, t('update.changes'))}</p>` : ''}
+    ${u.supported
+      ? `<div class="row">${u.available ? `<button class="btn primary" id="update-install">${t('update.install')}</button>` : ''}
+        <button class="btn" id="update-check">${t('update.check')}</button></div>`
+      : ''}`;
+  $('#update-check')?.addEventListener('click', (e) => {
+    e.target.disabled = true;
+    renderUpdateCard(true);
+  });
+  $('#update-install')?.addEventListener('click', async (e) => {
+    const on = [...state.servers.values()].filter((s) => ['starting', 'running'].includes(s.runtime.status));
+    const players = on.reduce((n, s) => n + s.runtime.players.length, 0);
+    if (!confirm(on.length ? t('update.confirmServers', { n: on.length, players }) : t('update.confirm'))) return;
+    e.target.disabled = true;
+    if (await act(() => api('/update', { method: 'POST' }))) followUpdate();
+    else renderUpdateCard();
+  });
+}
+
+let following = false;
+/** Suit la mise à jour jusqu'au retour du panel, puis recharge la page (l'interface a changé aussi). */
+async function followUpdate() {
+  if (following) return;
+  following = true;
+  let downSince = 0;
+  for (;;) {
+    let stage = 'restarting';
+    try {
+      const u = await loadUpdate();
+      downSince = 0;
+      if (!u.stage) {
+        if (u.error) break;
+        try {
+          sessionStorage.setItem(UPDATED_FLAG, '1');
+        } catch {
+          /* stockage indisponible */
+        }
+        return location.reload();
+      }
+      stage = u.stage;
+    } catch {
+      if (!state.me) break; // session expirée
+      downSince ||= Date.now(); // panel en cours de redémarrage
+    }
+    const card = $('#update-card');
+    const slow = downSince && Date.now() - downSince > 90_000;
+    if (card) card.innerHTML = `<p style="margin:0">⏳ ${t('update.stage.' + stage)}</p>${slow ? `<p class="small muted">${t('update.slow')}</p>` : ''}`;
+    await new Promise((r) => setTimeout(r, 1500));
+  }
+  following = false;
+  renderUpdateCard();
+}
+
+function watchUpdates() {
+  try {
+    if (sessionStorage.getItem(UPDATED_FLAG)) {
+      sessionStorage.removeItem(UPDATED_FLAG);
+      toast(t('update.done'));
+    }
+  } catch {
+    /* stockage indisponible */
+  }
+  const check = () => isOwner() && !following && loadUpdate().catch(() => {});
+  check();
+  setInterval(check, 6 * 3_600_000);
 }
 
 // ---------- Bot Discord ----------
@@ -1597,6 +1694,7 @@ async function enterPanel(user) {
   connectWs();
   if (!started) {
     started = true;
+    watchUpdates();
     window.addEventListener('hashchange', () => {
       if (!state.me) return;
       const v = viewFromHash();

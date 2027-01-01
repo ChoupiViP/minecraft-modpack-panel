@@ -25,6 +25,7 @@ A lightweight, self-hosted web panel to create and manage **modded Minecraft ser
 - **Discord bot** ([minecraft-modpack-panel-bot](https://github.com/ChoupiViP/minecraft-modpack-panel-bot)): live status message, `/start`, `/stop`, remote console and Minecraft ↔ Discord chat. The panel gives it a limited-access key and can open a free Cloudflare tunnel so the bot can be hosted elsewhere (e.g. Render).
 - **Accounts and permissions**: invite other managers with a link and choose, server by server, what each one can do.
 - **Easy Windows install**: one PowerShell line (or a double-click) installs Node.js, the panel and a Desktop shortcut.
+- **One-click updates** of the panel from its settings, with automatic rollback.
 - **Start with Windows**: the panel can start itself at login (no window), and each server can start automatically with the panel.
 - **Multiple servers** side by side, each on its own port.
 - **Backups**: manual or scheduled. Saving is paused (`save-off` / `save-all`) during the copy. Old backups are rotated out, and backups can be downloaded or restored.
@@ -59,7 +60,14 @@ The script installs Node.js if needed (with winget, otherwise the official insta
 
 Already downloaded the folder (ZIP or `git clone`)? Double-click **`install-windows.cmd`**: same thing, in place.
 
-Then double-click the shortcut: the page opens in your browser. To **update**, just run the setup again (your servers, backups and accounts in `data/` are kept).
+Then double-click the shortcut: the page opens in your browser. To **update**, see [Updating](#updating).
+
+## Updating
+
+When a new version is out, the owner sees **⬆ Update available** in the sidebar. **Settings → Panel update → Update** does the rest: the new version is downloaded and tried out while your servers keep running, then the servers are stopped cleanly, the panel restarts and the servers that were running are started again. Servers, backups and accounts in `data/` are kept. If the new version doesn't start, the previous one is put back.
+
+- Versions installed before this feature existed must be updated one last time by running the setup again.
+- Installed with `git clone`: run `git pull`, then `npm ci`, and restart the panel.
 
 ## Getting started (Linux, macOS or manual install)
 
@@ -174,6 +182,9 @@ The panel installs the required version into `data/java/` when it installs a mod
 ## Project structure
 
 ```
+src/launcher.js         restarts the panel after an update, goes back if it fails
+src/update.js           panel update (check, download, trial run)
+src/swap.js             file replacement and rollback for updates
 src/server.js           REST API + WebSocket + static files
 src/installer.js        modpack + loader installation, launch detection
 src/process-manager.js  Java processes, console, status, players, auto-restart
