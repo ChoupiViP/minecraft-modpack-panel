@@ -15,7 +15,7 @@ import { readProperties, setProperties } from './util.js';
 import { findJavaInstalls, recommendedJava, installJava, javaJobs, javaEvents, ensureServerJava } from './java.js';
 import { getPlayers, playerAction } from './players.js';
 import { startStats, stopStats, statsEvents, systemInfo, tpsCommand } from './stats.js';
-import { listMods, setModEnabled, deleteMod, addMod, disableClientMods } from './mods.js';
+import { listMods, stillMissing, setModEnabled, deleteMod, addMod, disableClientMods } from './mods.js';
 import { normalizeSchedules, nextRun, startScheduler } from './scheduler.js';
 import * as files from './files.js';
 import { listCrashes, latestCrash } from './crashes.js';
@@ -173,7 +173,7 @@ function serverOr404(req) {
 }
 
 function publicServer(s) {
-  return { ...s, runtime: pm.getInstance(s.id).summary(), recommendedJava: recommendedJava(s.mcVersion) };
+  return { ...s, missingMods: stillMissing(s), runtime: pm.getInstance(s.id).summary(), recommendedJava: recommendedJava(s.mcVersion) };
 }
 
 // ---------- Utilisateurs (propriétaire seulement) ----------

@@ -173,6 +173,23 @@ function ensureStopped(server) {
   if (getInstance(server.id).proc) throw err('stop_before_mods', {}, 409);
 }
 
+/**
+ * Mods à télécharger manuellement dont le fichier n'est pas encore dans le dossier mods. La liste
+ * enregistrée à l'installation ne change pas : un mod supprimé ensuite est de nouveau réclamé.
+ */
+export function stillMissing(server) {
+  const missing = server.missingMods || [];
+  if (!missing.length) return missing;
+  let files;
+  try {
+    files = fs.readdirSync(modsDir(server));
+  } catch {
+    return missing; // dossier absent
+  }
+  const present = new Set(files.map((f) => f.toLowerCase().replace(/\.disabled$/, '')));
+  return missing.filter((m) => !m.fileName || !present.has(m.fileName.toLowerCase()));
+}
+
 export async function listMods(server) {
   const dir = modsDir(server);
   if (!fs.existsSync(dir)) return [];

@@ -605,6 +605,15 @@ function renderAlerts(s) {
   if (s.runtime.status === 'crashed') showCrashAlert(s);
 }
 
+/** Met à jour le bandeau des mods manquants après un changement dans le dossier du serveur. */
+async function refreshMissing(id) {
+  const fresh = await api(`/servers/${id}`).catch(() => null);
+  const s = state.servers.get(id);
+  if (!fresh || !s || JSON.stringify(fresh.missingMods) === JSON.stringify(s.missingMods)) return;
+  s.missingMods = fresh.missingMods;
+  if (state.view.name === 'server' && state.view.id === id) renderAlerts(s);
+}
+
 /** Résumé du dernier crash report (description, mods suspects) avec lien vers le rapport complet. */
 async function showCrashAlert(s) {
   const crash = await api(`/servers/${s.id}/crashes/latest`).catch(() => null);
@@ -922,6 +931,7 @@ async function tabMods(s) {
 }
 
 async function loadMods(id) {
+  refreshMissing(id);
   const box = $('#tab-content');
   let data;
   try {
@@ -1093,6 +1103,7 @@ function bindCrumbs(root) {
 }
 
 async function loadDir(p) {
+  refreshMissing(filesView.id);
   const box = $('#tab-content');
   let data;
   try {
