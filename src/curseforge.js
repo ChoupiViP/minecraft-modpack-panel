@@ -120,3 +120,70 @@ export const getMod = (modId) => cf(`/mods/${modId}`);
 export const getFile = (modId, fileId) => cf(`/mods/${modId}/files/${fileId}`);
 export const getFiles = (fileIds) => cf('/mods/files', { method: 'POST', body: { fileIds } });
 export const getMods = (modIds) => cf('/mods', { method: 'POST', body: { modIds } });
+
+// ---------- Mods, pour la recherche depuis l'onglet Mods ----------
+const LOADER_TYPES = { forge: 1, fabric: 4, quilt: 5, neoforge: 6 };
+const REQUIRED = 3;
+const INCOMPATIBLE = 5;
+const MOD_PAGE = 20;
+
+/** Mods compatibles avec `target` ({ loaders, mc }). `restricted` : la clé API n'autorise pas la recherche. */
+export async function searchMods(target, query, offset = 0) {
+  const projectId = parseProjectId(query);
+  if (projectId) {
+    const mod = await cf(`/mods/${projectId}`);
+    if (mod.classId !== CLASS_MOD) throw err('mod_project_not_found', {}, 404);
+    return { results: [{ ...toPack(mod), slug: mod.slug }], more: false };
+  }
+  const params = new URLSearchParams({
+    gameId: GAME_MINECRAFT,
+    classId: CLASS_MOD,
+    searchFilter: query,
+    gameVersion: target.mc,
+    modLoaderType: LOADER_TYPES[target.loaders[0]],
+    sortField: '2', // popularité
+    sortOrder: 'desc',
+    pageSize: MOD_PAGE,
+    index: offset,
+  });
+  const mods = await cf(`/mods/search?${params}`, { allowRestricted: true });
+  if (mods === RESTRICTED) return { results: [], more: false, restricted: true };
+  return { results: mods.map((m) => ({ ...toPack(m), slug: m.slug })), more: mods.length === MOD_PAGE };
+}
+
+/** Fichier le plus récent pour `target`, stable si possible, d'après l'index de la fiche (lisible avec toutes les clés). */
+export function pickModFile(indexes, target) {
+  const types = target.loaders.map((l) => LOADER_TYPES[l]);
+  // Les anciens mods Forge n'indiquent pas leur loader
+  const fits = (f) => f.gameVersion === target.mc && (f.modLoader ? types.includes(f.modLoader) : types.includes(LOADER_TYPES.forge));
+  const files = (indexes || []).filter(fits).sort((a, b) => b.fileId - a.fileId);
+  return files.find((f) => f.releaseType === 1) || files[0] || null;
+}
+
+/** Mod et fichier à installer pour `target` (même forme que resolveProject de Modrinth). */
+export async function resolveMod(target, { id }) {
+  const mod = await cf(`/mods/${Number(id)}`);
+  if (mod.classId !== CLASS_MOD) throw err('mod_project_not_found', {}, 404);
+  const index = pickModFile(mod.latestFilesIndexes, target);
+  const file = index && (await getFile(mod.id, index.fileId));
+  const related = (type) => (file?.dependencies || []).filter((d) => d.relationType === type);
+  return {
+    id: mod.id,
+    slug: mod.slug,
+    name: mod.name,
+    // Certains auteurs interdisent le téléchargement par l'API : lien vers le fichier à prendre à la main
+    url: file && mod.links?.websiteUrl ? `${mod.links.websiteUrl}/files/${file.id}` : mod.links?.websiteUrl,
+    version: file?.displayName,
+    gameVersions: file?.gameVersions,
+    blocked: Boolean(file && !file.downloadUrl),
+    file: file && {
+      name: file.fileName,
+      url: file.downloadUrl,
+      size: file.fileLength,
+      algo: 'sha1',
+      hash: file.hashes?.find((h) => h.algo === HASH_SHA1)?.value,
+    },
+    requires: related(REQUIRED).map((d) => ({ id: d.modId })),
+    conflicts: related(INCOMPATIBLE).map((d) => d.modId),
+  };
+}

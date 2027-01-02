@@ -16,10 +16,11 @@ import { installPack, refreshMissingMods } from './installer.js';
 import { listVersions, checkSoftware, installSoftware } from './software.js';
 import { t, err } from './i18n.js';
 import { readProperties, setProperties } from './util.js';
-import { findJavaInstalls, recommendedJava, installJava, javaJobs, javaEvents, ensureServerJava } from './java.js';
+import { findJavaInstalls, recommendedJava, serverJava, installJava, javaJobs, javaEvents, ensureServerJava } from './java.js';
 import { getPlayers, playerAction } from './players.js';
 import { startStats, stopStats, statsEvents, systemInfo, tpsCommand } from './stats.js';
 import { listMods, stillMissing, setModEnabled, deleteMod, addMod, disableClientMods } from './mods.js';
+import { searchCatalog, planInstall, publicPlan, installProject } from './catalog.js';
 import { normalizeSchedules, nextRun, startScheduler } from './scheduler.js';
 import * as files from './files.js';
 import { listCrashes, latestCrash } from './crashes.js';
@@ -178,7 +179,7 @@ function serverOr404(req) {
 }
 
 function publicServer(s) {
-  return { ...s, missingMods: stillMissing(s), runtime: pm.getInstance(s.id).summary(), recommendedJava: recommendedJava(s.mcVersion) };
+  return { ...s, missingMods: stillMissing(s), runtime: pm.getInstance(s.id).summary(), recommendedJava: serverJava(s) };
 }
 
 // ---------- Utilisateurs (propriétaire seulement) ----------
@@ -528,6 +529,17 @@ app.post('/api/servers/:id/mods/disable-client', wrap(async (req, res) => {
   const s = serverOr404(req);
   if (pm.getInstance(s.id).proc || pm.isBusy(s.id)) throw err('stop_before_mods', {}, 409);
   res.json({ disabled: (await disableClientMods(s)).map((m) => m.name || m.fileName) });
+}));
+// Recherche et installation depuis Modrinth ou CurseForge
+app.get('/api/servers/:id/mods/search', wrap(async (req, res) => {
+  const { source, q, offset } = req.query;
+  res.json(await searchCatalog(serverOr404(req), { source: String(source), query: String(q || ''), offset: Math.max(0, Math.floor(Number(offset)) || 0) }));
+}));
+app.get('/api/servers/:id/mods/plan', wrap(async (req, res) => {
+  res.json(publicPlan(await planInstall(serverOr404(req), { source: String(req.query.source), project: String(req.query.project) })));
+}));
+app.post('/api/servers/:id/mods/install', wrap(async (req, res) => {
+  res.status(201).json(await installProject(serverOr404(req), { source: String(req.body?.source), project: String(req.body?.project) }));
 }));
 app.post('/api/servers/:id/mods/:file/toggle', wrap(async (req, res) => {
   res.json({ fileName: await setModEnabled(serverOr404(req), req.params.file, Boolean(req.body?.enabled)) });

@@ -26,6 +26,12 @@ export function recommendedJava(mc) {
   return 8;
 }
 
+/** Java à utiliser pour un serveur : celui de sa version de Minecraft, ou plus récent si un de ses plugins ou mods l'exige. */
+export function serverJava(server) {
+  const rec = recommendedJava(server.mcVersion);
+  return rec && Math.max(rec, server.javaMin || 0);
+}
+
 /** Chemin de l'exécutable Java géré par le panel pour une version donnée (ou null). */
 export function managedJavaPath(version) {
   const base = path.join(JAVA_DIR, String(version));
@@ -190,8 +196,7 @@ export function javaJobs() {
  * S'assure qu'un Java adapté à `mcVersion` est disponible ; le télécharge sinon.
  * Retourne le chemin à utiliser, ou null si aucune recommandation.
  */
-export async function ensureJavaFor(mcVersion, log) {
-  const rec = recommendedJava(mcVersion);
+export async function ensureJavaFor(mcVersion, log, rec = recommendedJava(mcVersion)) {
   if (!rec) return null;
   const found = await findJava(rec);
   if (found) return found;
@@ -205,12 +210,12 @@ export async function ensureJavaFor(mcVersion, log) {
  * Un Java plus récent que la recommandation, choisi à la main, est gardé.
  */
 export async function ensureServerJava(server, log) {
-  const rec = recommendedJava(server.mcVersion);
+  const rec = serverJava(server);
   if (!rec) return server;
   const current = await javaVersion(server.javaPath);
   if (current && current >= rec) return server;
   log(t('java_switch', { current: current ? `Java ${current}` : server.javaPath, version: rec, mc: server.mcVersion }));
-  const javaPath = await ensureJavaFor(server.mcVersion, log);
+  const javaPath = await ensureJavaFor(server.mcVersion, log, rec);
   if (!javaPath) return server;
   log(t('java_used', { path: javaPath }));
   return updateServer(server.id, { javaPath }) || server;

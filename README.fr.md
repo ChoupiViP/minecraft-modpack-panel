@@ -19,6 +19,7 @@ Un panel web léger, auto-hébergé, pour créer et gérer des **serveurs Minecr
 - **Joueurs** : liste des joueurs en ligne, op/deop, expulsion, bannissement, whitelist, mode de jeu, joueurs déjà venus.
 - **Performances** : CPU, charge du cœur du jeu (thread principal), RAM et TPS en direct, avec graphiques sur une heure et alertes de lag. Le TPS est lu via `forge tps`, `neoforge tps` ou `tick query` (1.20.3+), sans encombrer la console.
 - **Mods** : liste des mods installés avec leur vrai nom et leur version, activation ou désactivation en un clic (pratique quand un mod fait crasher le serveur), ajout de `.jar` par glisser-déposer, repérage des mods « client uniquement ». Sur Paper, le même onglet gère les **plugins**.
+- **Recherche de mods et de plugins** sur Modrinth et CurseForge, depuis le panel : seules les versions faites pour ton serveur sont proposées, et les dépendances sont installées avec.
 - **Mise à jour du modpack en un clic** : sauvegarde complète avant (monde, mods, configs), anciens mods retirés, mods ajoutés et configs modifiées conservés, et un bouton pour revenir à la version précédente.
 - **Tâches planifiées** : redémarrage chaque nuit avec annonces aux joueurs (5 min et 1 min avant), démarrage, arrêt, sauvegarde ou commande programmés selon les jours de la semaine.
 - **Gestionnaire de fichiers** : parcourir le dossier du serveur, modifier les configs (`.toml`, `.json`, `.cfg`…) dans le navigateur, envoyer, télécharger et supprimer des fichiers.
@@ -167,6 +168,7 @@ Le panel installe la version requise dans `data/java/` à l'installation d'un mo
 - Certaines clés API CurseForge n'ont pas le droit d'utiliser la recherche complète ni de lister toutes les versions d'un modpack. Le panel affiche alors les modpacks mis en avant et accepte un **ID de projet** (encadré « About Project » de la page du modpack) ; les versions proposées sont les dernières du modpack.
 
 - Certains auteurs interdisent le téléchargement de leurs mods via l'API CurseForge. Ceux qui sont utiles au serveur sont listés avec un lien pour les télécharger à la main (les packs de textures et les mods réservés aux joueurs, d'après CurseForge et Modrinth, sont écartés).
+- La recherche de plugins (Paper) se fait sur Modrinth seulement. La recherche de mods sur CurseForge demande une clé API qui l'autorise ; sinon, colle l'ID du projet.
 - Quand le serveur est construit depuis un pack client, le panel désactive les mods réservés aux joueurs qu'il reconnaît grâce à CurseForge et Modrinth. Si un mod oublié fait planter le serveur, désactive-le dans l'onglet **Mods**.
 - Vanilla est proposé à partir de Minecraft 1.12, et Paper avant 1.18.1 seulement dans la dernière version de chaque branche (1.16.5, 1.12.2, 1.8.8…) : les autres sont exposées à la faille Log4Shell (CVE-2021-44228). Le panel protège Vanilla 1.12 à 1.18 au démarrage.
 - Les sauvegardes contiennent le monde (toutes les dimensions), pas les données que les plugins gardent dans `plugins/`.

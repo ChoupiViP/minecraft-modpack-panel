@@ -26,7 +26,8 @@ async function json(url) {
   return res.json();
 }
 
-async function downloadJar(url, dest, algo, expected, log) {
+/** Télécharge un .jar et vérifie son empreinte. */
+export async function downloadJar(url, dest, algo, expected, log) {
   await download(url, dest, { headers: HEADERS, onProgress: (pct) => log(`  ${pct}%`) });
   const sum = crypto.createHash(algo).update(await fsp.readFile(dest)).digest('hex');
   if (expected && sum !== expected) {
