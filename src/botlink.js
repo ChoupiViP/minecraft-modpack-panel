@@ -125,9 +125,11 @@ export function botCanSee(serverId) {
 }
 
 // ---------- Configuration du bot (bot.json) ----------
-export const DEFAULT_BOT_CONFIG = {
+// Un réglage par serveur Discord : guilds = { guildId → réglages }.
+// servers : serveurs Minecraft gérés depuis ce Discord, ou '*' pour tous (y compris les prochains).
+const DEFAULT_GUILD = {
   language: 'fr',
-  guildId: '',
+  servers: [],
   adminRoleIds: [],
   statusChannelId: '',
   statusInterval: 30,
@@ -135,13 +137,28 @@ export const DEFAULT_BOT_CONFIG = {
   chatChannels: {}, // serverId → channelId
   statusMessageId: '',
 };
+const MAX_GUILDS = 100;
+
+/**
+ * Les réglages du Discord principal sont répétés à la racine : c'est le format d'avant la gestion de plusieurs Discord,
+ * encore lu par un bot pas mis à jour (ou par l'ancienne version du panel après un retour en arrière).
+ */
+function botConfig(guilds, mainId) {
+  const guildId = guilds[mainId] ? mainId : Object.keys(guilds)[0] || '';
+  const { servers, ...main } = guilds[guildId] || DEFAULT_GUILD;
+  return { ...main, guildId, guilds };
+}
 
 export function getBotConfig() {
+  let saved;
   try {
-    return { ...DEFAULT_BOT_CONFIG, ...JSON.parse(fs.readFileSync(BOT_CONFIG_FILE, 'utf8')) };
+    saved = JSON.parse(fs.readFileSync(BOT_CONFIG_FILE, 'utf8'));
   } catch {
-    return { ...DEFAULT_BOT_CONFIG };
+    return botConfig({});
   }
+  const { guildId, guilds, ...old } = saved;
+  // Ancien format : un seul Discord, qui gère tous les serveurs
+  return botConfig(guilds || (guildId ? { [guildId]: { ...DEFAULT_GUILD, ...old, servers: '*' } } : {}), guildId);
 }
 
 const snowflakeOrEmpty = (v, field) => {
@@ -150,13 +167,17 @@ const snowflakeOrEmpty = (v, field) => {
   return s;
 };
 
-/** Valide un patch partiel de configuration ; ignore les clés inconnues. */
-export function sanitizeBotConfig(patch, serverIds) {
+/** Valide un patch partiel des réglages d'un Discord ; ignore les clés inconnues. */
+export function sanitizeGuildConfig(patch, serverIds) {
   const out = {};
   if (!patch || typeof patch !== 'object') return out;
   if ('language' in patch) out.language = patch.language === 'en' ? 'en' : 'fr';
-  for (const key of ['guildId', 'statusChannelId', 'statusMessageId']) {
+  for (const key of ['statusChannelId', 'statusMessageId']) {
     if (key in patch) out[key] = snowflakeOrEmpty(patch[key], key);
+  }
+  if ('servers' in patch) {
+    if (patch.servers !== '*' && !Array.isArray(patch.servers)) throw err('bot_config_invalid', { field: 'servers' }, 400);
+    out.servers = patch.servers === '*' ? '*' : serverIds.filter((id) => patch.servers.includes(id));
   }
   if ('adminRoleIds' in patch) {
     if (!Array.isArray(patch.adminRoleIds)) throw err('bot_config_invalid', { field: 'adminRoleIds' }, 400);
@@ -170,7 +191,7 @@ export function sanitizeBotConfig(patch, serverIds) {
     out.chatChannels = {};
     for (const [serverId, channelId] of Object.entries(map)) {
       const ch = snowflakeOrEmpty(channelId, 'chatChannels');
-      if (ch && (!serverIds || serverIds.includes(serverId))) out.chatChannels[serverId] = ch;
+      if (ch && serverIds.includes(serverId)) out.chatChannels[serverId] = ch;
     }
   }
   return out;
@@ -178,22 +199,57 @@ export function sanitizeBotConfig(patch, serverIds) {
 
 const splitChannels = (map, keep) => Object.fromEntries(Object.entries(map).filter(([id]) => keep(id)));
 
-/** Configuration envoyée au bot : sans le salon de chat des serveurs qui lui sont cachés. */
+/** Configuration envoyée au bot : sans les serveurs qui lui sont cachés, ni leur salon de chat. */
 export function botConfigForBot(config = getBotConfig()) {
-  return { ...config, chatChannels: splitChannels(config.chatChannels, botCanSee) };
+  const guilds = {};
+  for (const [id, g] of Object.entries(config.guilds)) {
+    guilds[id] = { ...g, servers: g.servers === '*' ? '*' : g.servers.filter(botCanSee), chatChannels: splitChannels(g.chatChannels, botCanSee) };
+  }
+  return botConfig(guilds, config.guildId);
 }
 
+/**
+ * Applique un patch : { guilds: { guildId → réglages partiels, ou null pour ne plus gérer ce Discord } },
+ * ou l'ancien format à un seul Discord (bot pas encore mis à jour).
+ */
 export function updateBotConfig(patch, { fromBot = false } = {}) {
   const before = getBotConfig();
-  const clean = sanitizeBotConfig(patch, listServers().map((s) => s.id));
-  // Le bot ne connaît pas les serveurs cachés : leur salon de chat est gardé pour le jour où ils redeviennent visibles
-  if (fromBot && clean.chatChannels) {
-    clean.chatChannels = {
-      ...splitChannels(clean.chatChannels, botCanSee),
-      ...splitChannels(before.chatChannels, (id) => getServer(id) && !botCanSee(id)),
-    };
+  const guilds = { ...before.guilds };
+  const serverIds = listServers().map((s) => s.id);
+  const hidden = (id) => serverIds.includes(id) && !botCanSee(id);
+  const merge = (id, changes, defaults) => {
+    const old = guilds[id] || defaults;
+    const clean = sanitizeGuildConfig(changes, serverIds);
+    // Le bot ne connaît pas les serveurs cachés : leur réglage est gardé pour le jour où ils redeviennent visibles
+    if (fromBot && clean.chatChannels) {
+      clean.chatChannels = { ...splitChannels(clean.chatChannels, botCanSee), ...splitChannels(old.chatChannels, hidden) };
+    }
+    if (fromBot && Array.isArray(clean.servers) && Array.isArray(old.servers)) {
+      clean.servers = [...clean.servers.filter(botCanSee), ...old.servers.filter(hidden)];
+    }
+    guilds[id] = { ...old, ...clean };
+  };
+
+  let mainId = before.guildId;
+  if (patch && 'guilds' in patch) {
+    if (!patch.guilds || typeof patch.guilds !== 'object' || Array.isArray(patch.guilds)) throw err('bot_config_invalid', { field: 'guilds' }, 400);
+    for (const [id, changes] of Object.entries(patch.guilds)) {
+      if (!SNOWFLAKE.test(id)) throw err('bot_config_invalid', { field: 'guildId' }, 400);
+      if (changes === null) delete guilds[id];
+      // Sans liste de serveurs, c'est une mise à jour partielle (message de statut) : elle ne recrée pas un Discord retiré
+      else if (guilds[id] || (changes && typeof changes === 'object' && 'servers' in changes)) merge(id, changes, DEFAULT_GUILD);
+    }
+  } else if (patch && typeof patch === 'object') {
+    const { servers, ...old } = patch;
+    if ('guildId' in old) {
+      mainId = snowflakeOrEmpty(old.guildId, 'guildId');
+      if (mainId !== before.guildId) delete guilds[before.guildId]; // l'ancien bot remplace son unique Discord
+    }
+    if (mainId) merge(mainId, old, { ...DEFAULT_GUILD, servers: '*' });
   }
-  const next = { ...before, ...clean };
+  if (Object.keys(guilds).length > MAX_GUILDS) throw err('bot_config_invalid', { field: 'guilds' }, 400);
+
+  const next = botConfig(guilds, mainId);
   const tmp = BOT_CONFIG_FILE + '.tmp';
   fs.writeFileSync(tmp, JSON.stringify(next, null, 2));
   fs.renameSync(tmp, BOT_CONFIG_FILE);

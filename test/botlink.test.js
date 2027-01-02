@@ -1,6 +1,9 @@
-import './setup.js';
+import { TEST_DATA_DIR } from './setup.js';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import path from 'node:path';
+import * as store from '../src/store.js';
 import * as botlink from '../src/botlink.js';
 import * as users from '../src/users.js';
 
@@ -47,10 +50,10 @@ test('la clé du bot ne donne accès qu’aux routes nécessaires', () => {
 
 test('configuration du bot : validation et fusion', () => {
   const ID = '123456789012345678';
-  const clean = botlink.sanitizeBotConfig(
+  const clean = botlink.sanitizeGuildConfig(
     {
       language: 'de',
-      guildId: ID,
+      servers: ['srv-2', 'supprime-9'],
       adminRoleIds: [ID, ID, ''],
       statusInterval: 2,
       serverAddress: '  play.example.com  ',
@@ -61,20 +64,52 @@ test('configuration du bot : validation et fusion', () => {
   );
   assert.deepEqual(clean, {
     language: 'fr',
-    guildId: ID,
+    servers: ['srv-2'],
     adminRoleIds: [ID],
     statusInterval: 15,
     serverAddress: 'play.example.com',
     chatChannels: { 'srv-1': ID },
   });
-  assert.throws(() => botlink.sanitizeBotConfig({ statusChannelId: 'abc' }), (e) => e.code === 'bot_config_invalid' && e.status === 400);
-  assert.throws(() => botlink.sanitizeBotConfig({ chatChannels: [] }), (e) => e.code === 'bot_config_invalid');
+  assert.throws(() => botlink.sanitizeGuildConfig({ statusChannelId: 'abc' }, []), (e) => e.code === 'bot_config_invalid' && e.status === 400);
+  assert.throws(() => botlink.sanitizeGuildConfig({ chatChannels: [] }, []), (e) => e.code === 'bot_config_invalid');
 
   botlink.updateBotConfig({ guildId: ID, statusChannelId: ID });
   const saved = botlink.updateBotConfig({ statusMessageId: ID });
   assert.equal(saved.guildId, ID, 'une mise à jour partielle garde les autres valeurs');
   assert.equal(saved.statusMessageId, ID);
   assert.deepEqual(botlink.getBotConfig(), saved);
+});
+
+test('plusieurs Discord : conversion de l’ancien format, réglages séparés, bot pas mis à jour', () => {
+  const [A, B, C] = ['111111111111111111', '222222222222222222', '333333333333333333'];
+  const file = path.join(TEST_DATA_DIR, 'bot.json');
+  for (const id of ['srv-1', 'srv-2']) store.listServers().push({ id, name: id });
+  fs.writeFileSync(file, JSON.stringify({ language: 'en', guildId: A, adminRoleIds: [C], statusMessageId: C, chatChannels: { 'srv-1': C } }));
+  const old = botlink.getBotConfig();
+  assert.equal(old.guilds[A].servers, '*', 'le Discord déjà réglé garde tous ses serveurs');
+  assert.deepEqual([old.guilds[A].language, old.guilds[A].adminRoleIds, old.guilds[A].statusMessageId], ['en', [C], C]);
+
+  let c = botlink.updateBotConfig({ guilds: { [B]: { servers: ['srv-2', 'inconnu'], adminRoleIds: [B] } } });
+  assert.deepEqual(c.guilds[B].servers, ['srv-2']);
+  assert.deepEqual(c.guilds[A], old.guilds[A], 'l’autre Discord ne change pas');
+  c = botlink.updateBotConfig({ guilds: { [B]: { statusMessageId: A } } });
+  assert.deepEqual([c.guilds[B].servers, c.guilds[B].statusMessageId], [['srv-2'], A]);
+  assert.deepEqual(botlink.getBotConfig(), c);
+
+  // Ancien bot : lit et écrit à la racine, sans toucher aux autres Discord
+  assert.deepEqual([c.guildId, c.language, c.chatChannels], [A, 'en', { 'srv-1': C }]);
+  c = botlink.updateBotConfig({ statusMessageId: B });
+  assert.deepEqual([c.guilds[A].statusMessageId, c.guilds[B].statusMessageId], [B, A]);
+  c = botlink.updateBotConfig({ guildId: C, language: 'fr' });
+  assert.deepEqual([Object.keys(c.guilds).sort(), c.guildId, c.guilds[C].servers], [[B, C], C, '*']);
+
+  c = botlink.updateBotConfig({ guilds: { [C]: null } });
+  c = botlink.updateBotConfig({ guilds: { [C]: { statusMessageId: A } } });
+  assert.deepEqual([Object.keys(c.guilds), c.guildId], [[B], B], 'un Discord retiré ne revient pas');
+
+  for (const bad of [{ guilds: [] }, { guilds: { abc: { servers: '*' } } }, { guilds: { [A]: { servers: 'srv-1' } } }]) {
+    assert.throws(() => botlink.updateBotConfig(bad), (e) => e.code === 'bot_config_invalid');
+  }
 });
 
 test('adresses : tunnel Cloudflare et validation', async () => {
