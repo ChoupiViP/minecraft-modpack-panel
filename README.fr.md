@@ -28,6 +28,7 @@ Un panel web léger, auto-hébergé, pour créer et gérer des **serveurs Minecr
 - **Notifications Discord** (webhook) : serveur en ligne ou arrêté, crash avec mods suspects, joueurs qui se connectent ou se déconnectent, sauvegardes ratées.
 - **Bot Discord** ([minecraft-modpack-panel-bot](https://github.com/ChoupiViP/minecraft-modpack-panel-bot)) : message de statut en direct, `/start`, `/stop`, console à distance et chat Minecraft ↔ Discord. Le panel lui donne une clé à accès limité et peut ouvrir un tunnel Cloudflare gratuit pour que le bot soit hébergé ailleurs (Render…).
 - **Comptes et droits** : invite d'autres gestionnaires avec un lien et choisis, serveur par serveur, ce que chacun peut faire.
+- **Sécurité** : double authentification, blocage après trop d'essais ratés et journal d'activité (qui a fait quoi, et depuis quelle adresse).
 - **Installation facile sur Windows** : une ligne PowerShell (ou un double-clic) installe Node.js, le panel et un raccourci sur le Bureau.
 - **Mise à jour du panel en un clic** depuis ses paramètres, avec retour automatique à l'ancienne version en cas de problème.
 - **Démarrage avec Windows** : le panel peut se lancer tout seul à l'ouverture de session (sans fenêtre), et chaque serveur peut démarrer automatiquement avec le panel.
@@ -87,7 +88,16 @@ Le panel demande toujours de se connecter. Le premier compte créé est le **pro
 - **Droits** (cumulables, avec des préréglages Spectateur / Modérateur / Gestionnaire / Administrateur) : démarrer/arrêter, envoyer des commandes, gérer les joueurs, les mods, les fichiers, les tâches planifiées, les sauvegardes, les réglages du serveur, créer ou supprimer des serveurs, paramètres du panel.
 - **Serveurs** : tous (y compris les futurs) ou seulement certains. Un compte ne voit même pas les serveurs auxquels il n'a pas accès.
 - Le propriétaire peut modifier les droits à tout moment (effet immédiat), définir un nouveau mot de passe pour un compte ou le supprimer (il est déconnecté tout de suite).
-- Les mots de passe sont hachés (scrypt) ; après 10 essais ratés, la connexion est bloquée 15 minutes.
+
+### Sécurité
+
+- **Double authentification** : chacun l'active pour son compte, dans **👥 Utilisateurs** (propriétaire) ou **👤 Mon compte**, avec une application comme Google Authenticator, Microsoft Authenticator, Aegis ou 2FAS. Huit codes de secours à usage unique sont donnés à l'activation.
+  - Un gestionnaire qui a perdu son téléphone et ses codes : le propriétaire clique sur **Réinitialiser la 2FA**.
+  - Le propriétaire : sur la page du code, **Téléphone et codes de secours perdus ?** écrit un code valable 15 minutes dans `data/2fa-rescue-code.txt`, sur le PC du panel. S'en servir désactive la double authentification, à réactiver ensuite.
+- **Essais ratés** : 10 depuis une même adresse ou 20 sur un même compte bloquent la connexion 15 minutes ; 10 codes de double authentification faux la bloquent une heure. Un appareil déjà connecté à ce compte n'est pas touché par le blocage du compte.
+- **Journal d'activité** (📜, propriétaire seulement) : connexions, essais ratés, serveurs, commandes, fichiers, mods, sauvegardes, comptes et paramètres. Il est enregistré dans `data/audit.jsonl` (environ 10 Mo au maximum, les plus anciennes lignes sont effacées).
+- Les mots de passe sont hachés (scrypt).
+- Les droits **mods**, **fichiers** et **réglages du serveur** permettent de faire exécuter du code sur le PC : ne les donne qu'à des personnes de confiance.
 
 ## Accès depuis un téléphone ou un autre PC
 
@@ -114,7 +124,7 @@ Le compte propriétaire se crée **depuis le PC qui fait tourner le panel** (`ht
 | `PANEL_PASSWORD` | *(aucun)* | Code pour créer le compte propriétaire à distance |
 | `PANEL_DATA_DIR` | `data/` | Dossier des données (serveurs, sauvegardes, comptes) |
 
-> Exposer le panel sur Internet est déconseillé. Préfère un VPN (Tailscale, WireGuard…), le tunnel Cloudflare (HTTPS) ou un reverse proxy avec HTTPS.
+> N'ouvre pas le port du panel sur Internet : sans HTTPS, les mots de passe circulent en clair. Utilise un VPN (Tailscale, WireGuard…), le tunnel Cloudflare (HTTPS) ou un reverse proxy avec HTTPS, et active la double authentification.
 
 ## Bot Discord
 

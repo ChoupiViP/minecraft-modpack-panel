@@ -6,6 +6,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/) and the p
 ## [Unreleased]
 
 ### Added
+- **Two-factor authentication** (Users / My account): codes from an authenticator app, with a QR code and 8 single-use recovery codes. The owner can reset it for a manager; an owner who lost everything gets a rescue code written to a file on the PC running the panel.
+- **Activity log** (owner only): who did what, when and from which address, including failed sign-ins and refused actions, with filters. Passwords, keys and invitation links are never written to it.
+- **Stronger sign-in blocking**: attempts are also counted per account (20) and for two-factor codes (10, blocked for an hour), and IPv6 addresses are grouped by network. A device that already signed in to the account is not locked out by someone else's attempts.
+- Security headers (content security policy, no framing, HSTS over HTTPS).
 - **One-click mod and plugin updates** (Mods and Plugins tabs): new versions are looked up on Modrinth, for one mod or all of them, with the libraries they need. The world (and plugin data) is backed up first, and the previous versions can be put back in one click. Mods from a modpack are left out: they are updated with it.
 - **Backups of Paper servers include the `plugins` folder** (plugins, settings, permissions, regions, money...). When restoring, you choose between everything and the world only.
 - **Find and install mods and plugins** (Mods and Plugins tabs): search Modrinth (mods and Paper plugins, no key needed) or CurseForge (mods), filtered for the server's Minecraft version and loader. Before installing, the panel shows the version, the dependencies it will add, what the players also need, known conflicts and anything to download by hand. Files are verified, a mod already present is never added twice, a newer Java is used when a plugin needs it, and if anything fails the folder is left as it was.
@@ -23,6 +27,9 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/) and the p
 - **Game core load** (Performance tab): tile and one-hour chart showing how much of each 50 ms tick Minecraft's main thread uses. Above 100% the server lags, even when the CPU of the whole machine looks low.
 
 ### Fixed
+- **Security**: anyone able to reach the panel could stop it, without an account, with a single request containing a malformed cookie.
+- **Security**: the Cloudflare tunnel token was sent unmasked to accounts with the "panel settings" permission. Unexpected errors no longer show internal details.
+- **Security**: updated `ws` and `cross-spawn`, which had known flaws.
 - A backup could hang forever, with world saving turned off, when the server replaced a file during the copy (seen on Minecraft 1.16.5). The panel now waits until the save is really finished, and starts the copy again if a file disappears.
 - Backups and restores now include the Nether and the End when they have their own folders (`world_nether`, `world_the_end`), as on Paper.
 - A mod to download manually is no longer requested once its file is in the `mods` folder, whether it was added from the panel or copied there by hand.

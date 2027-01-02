@@ -28,6 +28,7 @@ A lightweight, self-hosted web panel to create and manage **modded Minecraft ser
 - **Discord notifications** (webhook): server online/stopped, crash with suspected mods, players joining/leaving, failed backups.
 - **Discord bot** ([minecraft-modpack-panel-bot](https://github.com/ChoupiViP/minecraft-modpack-panel-bot)): live status message, `/start`, `/stop`, remote console and Minecraft ↔ Discord chat. The panel gives it a limited-access key and can open a free Cloudflare tunnel so the bot can be hosted elsewhere (e.g. Render).
 - **Accounts and permissions**: invite other managers with a link and choose, server by server, what each one can do.
+- **Security**: two-factor authentication, blocking after too many failed attempts, and an activity log (who did what, and from which address).
 - **Easy Windows install**: one PowerShell line (or a double-click) installs Node.js, the panel and a Desktop shortcut.
 - **One-click updates** of the panel from its settings, with automatic rollback.
 - **Start with Windows**: the panel can start itself at login (no window), and each server can start automatically with the panel.
@@ -97,7 +98,16 @@ The panel always asks you to sign in. The first account is the **owner**: only t
 - **Permissions** (combinable, with Viewer / Moderator / Manager / Administrator presets): start/stop, send commands, manage players, mods, files, scheduled tasks, backups, server settings, create or delete servers, panel settings.
 - **Servers**: all of them (including future ones) or only some. An account does not even see servers it has no access to.
 - The owner can change permissions at any time (immediate effect), set a new password for an account or delete it (it is signed out right away).
-- Passwords are hashed (scrypt); after 10 failed attempts, sign-in is blocked for 15 minutes.
+
+### Security
+
+- **Two-factor authentication**: everyone turns it on for their own account, in **👥 Users** (owner) or **👤 My account**, with an app such as Google Authenticator, Microsoft Authenticator, Aegis or 2FAS. Eight single-use recovery codes are given when it is turned on.
+  - A manager who lost their phone and codes: the owner clicks **Reset 2FA**.
+  - The owner: on the code page, **Lost your phone and your recovery codes?** writes a code valid for 15 minutes to `data/2fa-rescue-code.txt`, on the PC running the panel. Using it turns two-factor authentication off, to be turned on again afterwards.
+- **Failed attempts**: 10 from one address or 20 on one account block sign-in for 15 minutes; 10 wrong two-factor codes block it for an hour. A device that has already signed in to the account is not affected by the account block.
+- **Activity log** (📜, owner only): sign-ins, failed attempts, servers, commands, files, mods, backups, accounts and settings. It is stored in `data/audit.jsonl` (about 10 MB at most, oldest lines are dropped).
+- Passwords are hashed (scrypt).
+- The **mods**, **files** and **server settings** permissions allow running code on the PC: only give them to people you trust.
 
 ## Access from your phone or another computer
 
@@ -124,7 +134,7 @@ The owner account is created **from the PC running the panel** (`http://localhos
 | `PANEL_PASSWORD` | *(none)* | Code to create the owner account remotely |
 | `PANEL_DATA_DIR` | `data/` | Data folder (servers, backups, accounts) |
 
-> Exposing the panel to the internet is not recommended. Prefer a VPN (Tailscale, WireGuard…), the Cloudflare tunnel (HTTPS) or a reverse proxy with HTTPS.
+> Do not open the panel's port to the internet: without HTTPS, passwords travel in clear text. Use a VPN (Tailscale, WireGuard…), the Cloudflare tunnel (HTTPS) or a reverse proxy with HTTPS, and turn on two-factor authentication.
 
 ## Discord bot
 

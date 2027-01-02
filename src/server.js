@@ -30,6 +30,7 @@ import { startNotifications, sendTest, WEBHOOK_RE, EVENT_TYPES, DEFAULT_EVENTS }
 import * as botlink from './botlink.js';
 import * as update from './update.js';
 import * as users from './users.js';
+import * as audit from './audit.js';
 import { openBrowser } from './util.js';
 
 const HOST = process.env.HOST || '127.0.0.1';
@@ -40,6 +41,20 @@ const SETUP_CODE = process.env.PANEL_PASSWORD || '';
 const app = express();
 // Le tunnel Cloudflare (cloudflared) se connecte en local : on fait confiance à ses en-têtes X-Forwarded-*.
 app.set('trust proxy', 'loopback');
+app.disable('x-powered-by');
+app.use((req, res, next) => {
+  res.set({
+    // Seuls les scripts du panel s'exécutent, et aucun autre site ne peut l'afficher dans un cadre
+    'Content-Security-Policy':
+      "default-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' https: data:; object-src 'none'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'",
+    'X-Frame-Options': 'DENY',
+    'X-Content-Type-Options': 'nosniff',
+    'Referrer-Policy': 'same-origin',
+  });
+  if (req.secure) res.set('Strict-Transport-Security', 'max-age=15552000');
+  if (req.path.startsWith('/api')) res.set('Cache-Control', 'no-store');
+  next();
+});
 app.use(express.json({ limit: '2mb' }));
 
 const wrap = (fn) => (req, res) =>
@@ -66,13 +81,39 @@ function sameOrigin(req) {
   }
 }
 
-function login(req, res, user) {
-  res.setHeader('Set-Cookie', users.sessionCookie(users.createSession(user), req.secure));
-  res.json({ user: users.publicUser(user) });
+function login(req, res, user, extra = {}) {
+  res.setHeader('Set-Cookie', [users.sessionCookie(users.createSession(user), req.secure), users.deviceCookie(user, req.secure)]);
+  res.json({ user: users.publicUser(user), ...extra });
 }
 
-function checkRateLimit(req) {
-  if (users.loginBlocked(req.ip)) throw err('too_many_attempts', {}, 429);
+/** Note une action de connexion ou de compte dans le journal. */
+const logAuth = (req, action, user, entry = {}) => audit.record({ user: user?.username, userId: user?.id, ip: req.ip, action, ...entry });
+
+/** Refuse la requête si l'adresse (ou le compte visé) a trop d'échecs. Un appareil déjà connu, ou ce PC, échappe au blocage du compte. */
+function checkRateLimit(req, username) {
+  const knownDevice = isLocalRequest(req) || users.isKnownDevice(users.parseCookies(req.headers.cookie), username);
+  const ms = users.loginBlocked(req.ip, username, { knownDevice });
+  if (ms) throw err('too_many_attempts', { n: Math.ceil(ms / 60_000) }, 429);
+}
+
+/** Mot de passe (ou code) faux : compté, et noté dans le journal. Le nom tapé n'est gardé que s'il existe : ce peut être un mot de passe. */
+function failed(req, username, { code = false, action = code ? 'auth.codeFailed' : 'auth.failed' } = {}) {
+  const user = users.findByName(String(username || '').trim());
+  const locked = users.loginFailed(req.ip, username === undefined ? undefined : String(username), { code });
+  logAuth(req, action, user, { ok: false });
+  if (locked) logAuth(req, 'auth.locked', user, { ok: false });
+}
+
+/** Vérifie nom et mot de passe, avec les limites d'essais. */
+function checkLogin(req) {
+  const { username, password } = req.body || {};
+  checkRateLimit(req, username ?? '');
+  const user = users.authenticate(username, password);
+  if (!user) {
+    failed(req, username ?? '');
+    throw err('login_failed', {}, 401);
+  }
+  return user;
 }
 
 app.use('/api', (req, res, next) => {
@@ -98,34 +139,43 @@ app.post('/api/auth/setup', wrap(async (req, res) => {
   if (!isLocalRequest(req)) {
     if (!SETUP_CODE) throw err('setup_local_only', {}, 403);
     if (String(req.body?.code || '') !== SETUP_CODE) {
-      users.loginFailed(req.ip);
+      failed(req);
       throw err('setup_code_wrong', {}, 403);
     }
   }
-  login(req, res, users.createOwner(req.body?.username, req.body?.password));
+  const owner = users.createOwner(req.body?.username, req.body?.password);
+  logAuth(req, 'auth.setup', owner);
+  login(req, res, owner);
 }));
 
 app.post('/api/auth/login', wrap(async (req, res) => {
-  checkRateLimit(req);
-  const user = users.authenticate(req.body?.username, req.body?.password);
-  if (!user) {
-    users.loginFailed(req.ip);
-    throw err('login_failed', {}, 401);
+  const user = checkLogin(req);
+  let method;
+  if (user.totp) {
+    if (!req.body.code) throw err('totp_required', {}, 401);
+    method = users.useSecondFactor(user, req.body.code);
+    if (!method) {
+      failed(req, user.username, { code: true });
+      throw err('totp_wrong', {}, 401);
+    }
   }
-  users.loginSucceeded(req.ip);
-  login(req, res, user);
+  users.loginSucceeded(req.ip, user.username);
+  logAuth(req, { recovery: 'auth.recovery', rescue: 'auth.rescued' }[method] || 'auth.login', user);
+  login(req, res, user, { method, recoveryLeft: users.twoFactorStatus(user.id).recoveryLeft });
 }));
 
-app.post('/api/auth/logout', (req, res) => {
-  res.setHeader('Set-Cookie', users.sessionCookie('', req.secure));
-  res.json({ ok: true });
-});
+// Propriétaire sans téléphone ni codes de secours : code écrit dans un fichier sur le PC du panel
+app.post('/api/auth/rescue', wrap(async (req, res) => {
+  const user = checkLogin(req);
+  if (users.startRescue(user)) logAuth(req, 'auth.rescue', user);
+  res.json({ file: isLocalRequest(req) ? users.RESCUE_FILE : `data/${path.basename(users.RESCUE_FILE)}` });
+}));
 
 app.get('/api/auth/invite/:token', wrap(async (req, res) => {
   checkRateLimit(req);
   const invite = users.getInvite(req.params.token);
   if (!invite) {
-    users.loginFailed(req.ip);
+    failed(req, undefined, { action: 'auth.badInvite' });
     throw err('invite_invalid', {}, 404);
   }
   res.json({ permissions: invite.permissions, expiresAt: invite.expiresAt });
@@ -134,35 +184,66 @@ app.get('/api/auth/invite/:token', wrap(async (req, res) => {
 app.post('/api/auth/register', wrap(async (req, res) => {
   checkRateLimit(req);
   if (!users.getInvite(req.body?.token)) {
-    users.loginFailed(req.ip);
+    failed(req, undefined, { action: 'auth.badInvite' });
     throw err('invite_invalid', {}, 404);
   }
-  login(req, res, users.acceptInvite(req.body.token, req.body.username, req.body.password));
+  const user = users.acceptInvite(req.body.token, req.body.username, req.body.password);
+  logAuth(req, 'auth.register', user);
+  login(req, res, user);
 }));
 
-app.put('/api/auth/password', wrap(async (req, res) => {
+app.post('/api/auth/logout', (req, res) => {
+  const user = currentUser(req);
+  if (user) logAuth(req, 'auth.logout', user);
+  res.setHeader('Set-Cookie', users.sessionCookie('', req.secure));
+  res.json({ ok: true });
+});
+
+// ---------- Mon compte : mot de passe et double authentification ----------
+/** Route réservée au compte connecté ; un mot de passe ou un code faux compte comme un essai de connexion raté. */
+const account = (fn) => wrap(async (req, res) => {
   const user = currentUser(req);
   if (!user) throw err('auth_required', {}, 401);
-  checkRateLimit(req);
+  checkRateLimit(req, user.username);
   try {
-    users.changeOwnPassword(user.id, req.body?.current, req.body?.password);
+    await fn(req, res, user);
   } catch (e) {
-    if (e.code === 'password_wrong') users.loginFailed(req.ip);
+    if (e.code === 'password_wrong' || e.code === 'totp_wrong') failed(req, user.username, { code: e.code === 'totp_wrong' });
     throw e;
   }
+});
+
+app.put('/api/auth/password', account((req, res, user) => {
+  users.changeOwnPassword(user.id, req.body?.current, req.body?.password);
+  logAuth(req, 'auth.password', user);
   disconnectUser(user.id);
   login(req, res, user); // nouveau cookie : les autres sessions de ce compte sont déconnectées
+}));
+app.get('/api/auth/2fa', account((req, res, user) => res.json(users.twoFactorStatus(user.id))));
+app.post('/api/auth/2fa/setup', account((req, res, user) => res.json(users.startTwoFactor(user.id, req.body?.password))));
+app.post('/api/auth/2fa/confirm', account((req, res, user) => {
+  const recoveryCodes = users.confirmTwoFactor(user.id, req.body?.code);
+  logAuth(req, 'auth.2faOn', user);
+  disconnectUser(user.id);
+  login(req, res, user, { recoveryCodes });
+}));
+app.post('/api/auth/2fa/disable', account((req, res, user) => {
+  users.disableTwoFactor(user.id, req.body?.password, req.body?.code);
+  logAuth(req, 'auth.2faOff', user);
+  res.json({ user: users.publicUser(user) });
 }));
 
 // Toutes les autres routes de l'API : compte connecté (ou clé du bot) avec le bon droit.
 app.use('/api', (req, res, next) => {
   // Clé du bot Discord : accès limité aux routes dont le bot a besoin
   if (botlink.isBotToken(req.headers.authorization)) {
+    audit.track(req, res, { user: 'Bot Discord', userId: 'bot', bot: true });
     if (botlink.botRouteAllowed(req.method, req.originalUrl)) return next();
     return res.status(403).json({ error: t('bot_forbidden'), code: 'bot_forbidden' });
   }
   const user = currentUser(req);
   if (!user) return res.status(401).json({ error: t('auth_required'), code: 'auth_required' });
+  audit.track(req, res, { user: user.username, userId: user.id }); // avant le contrôle des droits : un refus est noté aussi
   if (!users.allowed(user, req.method, req.originalUrl)) return res.status(403).json({ error: t('forbidden'), code: 'forbidden' });
   req.user = user;
   next();
@@ -207,6 +288,11 @@ app.put('/api/users/:id/password', wrap(async (req, res) => {
   disconnectUser(req.params.id);
   res.json({ ok: true });
 }));
+app.delete('/api/users/:id/2fa', wrap(async (req, res) => {
+  if (users.getUser(req.params.id)?.role === 'owner') throw err('owner_immutable', {}, 400);
+  users.removeTwoFactor(req.params.id);
+  res.json({ ok: true });
+}));
 app.post('/api/invites', wrap(async (req, res) => {
   res.status(201).json(users.createInvite(req.user, req.body || {}));
 }));
@@ -215,6 +301,12 @@ app.delete('/api/invites/:token', (req, res) => {
   res.json({ ok: true });
 });
 
+// ---------- Journal d'activité (propriétaire seulement) ----------
+app.get('/api/audit', wrap(async (req, res) => {
+  const { user, server, failed, before } = req.query;
+  res.json(await audit.list({ userId: user && String(user), serverId: server && String(server), failed: failed === '1', before: Number(before) || undefined }));
+}));
+
 // ---------- Paramètres ----------
 const mask = (secret, keep) => (secret ? '••••••••' + secret.slice(-keep) : '');
 
@@ -222,8 +314,9 @@ app.get('/api/settings', (req, res) => {
   const s = store.getSettings();
   // Sans le droit « paramètres du panel » : seulement la langue
   if (req.user && !users.hasPermission(req.user, 'panel')) return res.json({ language: s.language });
+  const { bot, ...rest } = s; // clé du bot et token du tunnel : seulement par /api/bot
   res.json({
-    ...s,
+    ...rest,
     curseforgeApiKey: mask(s.curseforgeApiKey, 4),
     discordWebhook: mask(s.discordWebhook, 6),
     discordEvents: { ...DEFAULT_EVENTS, ...s.discordEvents },
@@ -648,9 +741,15 @@ app.get('/api/servers/:id/backups/:name/download', wrap(async (req, res) => {
   res.download(backups.backupPath(serverOr404(req).id, req.params.name));
 }));
 
+// Requête illisible (JSON invalide, adresse mal formée...) : message simple, sans détail interne
+app.use((e, req, res, next) => {
+  if (res.headersSent) return next(e);
+  res.status(e.status || 500).json({ error: e.status ? e.message : t('internal_error') });
+});
+
 // ---------- WebSocket ----------
 const httpServer = http.createServer(app);
-const wss = new WebSocketServer({ noServer: true });
+const wss = new WebSocketServer({ noServer: true, maxPayload: 16 * 1024 });
 
 httpServer.on('upgrade', (req, socket, head) => {
   const isBot = botlink.isBotToken(req.headers.authorization);
@@ -660,6 +759,7 @@ httpServer.on('upgrade', (req, socket, head) => {
     return;
   }
   wss.handleUpgrade(req, socket, head, (ws) => {
+    ws.on('error', () => ws.terminate()); // message invalide : sans ce gestionnaire, le panel s'arrêterait
     ws.isBot = isBot;
     ws.userId = user?.id;
     wss.emit('connection', ws, req);
