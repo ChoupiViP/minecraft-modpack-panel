@@ -67,6 +67,39 @@ export async function moveMerge(src, dest) {
   }
 }
 
+/** Déplace un fichier ou dossier ; sous Windows, réessaie si un antivirus ou l'explorateur le tient ouvert. */
+async function moveFile(from, to) {
+  await fsp.mkdir(path.dirname(to), { recursive: true });
+  for (let attempt = 1; ; attempt++) {
+    try {
+      return await fsp.rename(from, to);
+    } catch (e) {
+      if (e.code === 'EXDEV') {
+        await fsp.cp(from, to, { recursive: true });
+        return fsp.rm(from, { recursive: true, force: true });
+      }
+      if (!['EPERM', 'EBUSY', 'EACCES'].includes(e.code) || attempt === 6) throw e;
+      await new Promise((r) => setTimeout(r, attempt * 200));
+    }
+  }
+}
+
+/** Suite de déplacements annulable. */
+export class Moves {
+  done = [];
+  async move(from, to) {
+    await moveFile(from, to);
+    this.done.push([from, to]);
+  }
+  async undo() {
+    while (this.done.length) {
+      const [from, to] = this.done.at(-1);
+      await moveFile(to, from);
+      this.done.pop();
+    }
+  }
+}
+
 /** Exécute une commande en streamant chaque ligne de sortie vers log(). */
 export function runProcess(cmd, args, { cwd, log }) {
   return new Promise((resolve, reject) => {

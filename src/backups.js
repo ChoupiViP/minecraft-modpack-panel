@@ -3,12 +3,22 @@ import fs from 'node:fs';
 import fsp from 'node:fs/promises';
 import path from 'node:path';
 import archiver from 'archiver';
-import { BACKUPS_DIR, getServer, listServers } from './store.js';
-import { getInstance, sendCommand, events } from './process-manager.js';
-import { extractZip, readProperties } from './util.js';
+import { BACKUPS_DIR, TMP_DIR, getServer, listServers, updateServer } from './store.js';
+import { getInstance, isBusy, sendCommand, events } from './process-manager.js';
+import { extractZip, setProperties, Moves } from './util.js';
+import { levelName as readLevel, loadPack, savePack, forgetPack } from './pack-files.js';
 import { t, err } from './i18n.js';
 
-const NAME_RE = /^(auto|manual|manuel)-[\w.-]+\.zip$/; // "manuel" : anciennes sauvegardes
+const NAME_RE = /^(auto|manual|manuel|update)-[\w.-]+\.zip$/; // "manuel" : anciennes sauvegardes
+
+/** Sauvegarde du serveur entier (avant une mise à jour du modpack), et pas seulement du monde. */
+const isFull = (name) => name.startsWith('update-');
+const KEEP_FULL = 3;
+// Fiche du serveur enregistrée à côté d'une sauvegarde complète
+const PACK_FIELDS = ['pack', 'mcVersion', 'loader', 'missingMods', 'missingChecked', 'javaPath'];
+const infoPath = (file) => file.replace(/\.zip$/, '.json');
+// Inutiles pour relancer le serveur : hors de la sauvegarde complète, et gardés lors d'une restauration
+const SKIPPED_RE = /^(logs|crash-reports|.*\.before-restore)$/;
 
 function backupDir(id) {
   return path.join(BACKUPS_DIR, id);
@@ -20,7 +30,7 @@ export function backupPath(id, name) {
 }
 
 function levelName(server) {
-  return readProperties(path.join(server.dir, 'server.properties'))['level-name'] || 'world';
+  return readLevel(server.dir);
 }
 
 export async function listBackups(id) {
@@ -30,10 +40,46 @@ export async function listBackups(id) {
   const list = await Promise.all(
     names.map(async (name) => {
       const st = await fsp.stat(path.join(dir, name));
-      return { name, size: st.size, date: st.mtime.toISOString(), auto: name.startsWith('auto-') };
+      return { name, size: st.size, date: st.mtime.toISOString(), auto: name.startsWith('auto-'), full: isFull(name) };
     }),
   );
   return list.sort((a, b) => b.date.localeCompare(a.date));
+}
+
+const timestamp = () => new Date().toISOString().replace(/[:T]/g, '-').replace(/\..+/, '');
+
+/** Sauvegarde tout le dossier du serveur (arrêté) : monde, mods, configs et loader. Garde les 3 dernières. */
+export async function createFullBackup(server) {
+  const inst = getInstance(server.id);
+  if (inst.proc) throw err('stop_first', {}, 409);
+  if (inst.backupInProgress) throw err('backup_in_progress', {}, 409);
+  inst.backupInProgress = true;
+  const name = `update-${timestamp()}.zip`;
+  const dest = path.join(backupDir(server.id), name);
+  inst.log(t('backup_started', { name }));
+  try {
+    await fsp.mkdir(path.dirname(dest), { recursive: true });
+    const info = Object.fromEntries(PACK_FIELDS.map((k) => [k, server[k] ?? null]));
+    await fsp.writeFile(infoPath(dest), JSON.stringify({ server: info, contents: loadPack(server.id, server.pack?.fileId) }));
+    await writeZip(dest, (archive) =>
+      archive.directory(server.dir, false, (entry) => {
+        if (SKIPPED_RE.test(entry.name.split(/[\\/]/)[0]) || path.basename(entry.name) === 'session.lock') return false;
+        if (/\.(jar|zip|mca|png|ogg)(\.disabled)?$/i.test(entry.name)) entry.store = true; // déjà compressés
+        return entry;
+      }),
+    );
+    inst.log(t('backup_done', { size: ((await fsp.stat(dest)).size / 1048576).toFixed(1) }));
+  } catch (e) {
+    for (const f of [dest, dest + '.part', infoPath(dest)]) await fsp.rm(f, { force: true }).catch(() => {});
+    inst.log(t('backup_failed', { error: e.message }));
+    events.emit('backup-failed', { id: server.id, error: e.message });
+    throw e;
+  } finally {
+    inst.backupInProgress = false;
+  }
+  const old = (await listBackups(server.id)).filter((b) => b.full && b.name !== name);
+  for (const b of old.slice(KEEP_FULL - 1)) await deleteBackup(server.id, b.name);
+  return name;
 }
 
 export async function createBackup(server, { auto = false } = {}) {
@@ -45,7 +91,7 @@ export async function createBackup(server, { auto = false } = {}) {
 
   inst.backupInProgress = true;
   const running = inst.status === 'running' && inst.proc;
-  const stamp = new Date().toISOString().replace(/[:T]/g, '-').replace(/\..+/, '');
+  const stamp = timestamp();
   const name = `${auto ? 'auto' : 'manual'}-${stamp}.zip`;
   const dest = path.join(backupDir(server.id), name);
   await fsp.mkdir(path.dirname(dest), { recursive: true });
@@ -76,6 +122,11 @@ export async function createBackup(server, { auto = false } = {}) {
 }
 
 function zipDir(srcDir, prefix, dest) {
+  // session.lock est verrouillé par le serveur sous Windows
+  return writeZip(dest, (archive) => archive.glob('**/*', { cwd: srcDir, dot: true, ignore: ['session.lock'] }, { prefix }));
+}
+
+function writeZip(dest, addFiles) {
   return new Promise((resolve, reject) => {
     const tmp = dest + '.part';
     const out = fs.createWriteStream(tmp);
@@ -85,8 +136,7 @@ function zipDir(srcDir, prefix, dest) {
     archive.on('error', reject);
     archive.on('warning', (e) => (e.code === 'ENOENT' ? null : reject(e)));
     archive.pipe(out);
-    // session.lock est verrouillé par le serveur sous Windows
-    archive.glob('**/*', { cwd: srcDir, dot: true, ignore: ['session.lock'] }, { prefix });
+    addFiles(archive);
     archive.finalize();
   });
 }
@@ -100,13 +150,51 @@ async function prune(server) {
 }
 
 export async function deleteBackup(id, name) {
-  await fsp.rm(backupPath(id, name), { force: true });
+  const file = backupPath(id, name);
+  await fsp.rm(file, { force: true });
+  if (isFull(name)) await fsp.rm(infoPath(file), { force: true });
 }
 
-/** Restaure un monde. L'ancien monde est conservé sous "<monde>.avant-restauration". */
-export async function restoreBackup(server, name) {
+/** Remet tout le serveur (fichiers et version du modpack) dans l'état d'une sauvegarde complète. */
+async function restoreFull(server, file, keepWorld) {
+  const level = levelName(server);
+  const work = path.join(TMP_DIR, `${server.id}.restore`);
+  const next = path.join(work, 'new');
+  const old = path.join(work, 'old');
+  const { server: info, contents } = JSON.parse(await fsp.readFile(infoPath(file), 'utf8'));
+  await fsp.rm(work, { recursive: true, force: true });
+  await extractZip(file, next);
+  await fsp.mkdir(server.dir, { recursive: true });
+  const moves = new Moves();
+  try {
+    for (const name of await fsp.readdir(server.dir)) {
+      if (!SKIPPED_RE.test(name)) await moves.move(path.join(server.dir, name), path.join(old, name));
+    }
+    for (const name of await fsp.readdir(next)) await moves.move(path.join(next, name), path.join(server.dir, name));
+    updateServer(server.id, { ...info, lastUpdate: null, updateError: null, updating: null });
+  } catch (e) {
+    await moves.undo();
+    throw e;
+  }
+  if (contents) savePack(server.id, contents.fileId, contents);
+  else forgetPack(server.id);
+  setProperties(path.join(server.dir, 'server.properties'), { 'server-port': server.port });
+  const oldWorld = path.join(old, level);
+  if (keepWorld && fs.existsSync(oldWorld)) {
+    const previous = path.join(server.dir, `${level}.before-restore`);
+    await fsp.rm(previous, { recursive: true, force: true });
+    await new Moves().move(oldWorld, previous);
+  }
+  await fsp.rm(work, { recursive: true, force: true }).catch(() => {});
+}
+
+/**
+ * Restaure une sauvegarde : le monde, ou tout le serveur si elle est complète.
+ * L'ancien monde est conservé sous "<monde>.before-restore".
+ */
+export async function restoreBackup(server, name, { keepWorld = true } = {}) {
   const inst = getInstance(server.id);
-  if (inst.proc) throw err('stop_before_restore', {}, 409);
+  if (inst.proc || isBusy(server.id)) throw err('stop_before_restore', {}, 409);
   const file = backupPath(server.id, name);
   if (!fs.existsSync(file)) throw err('backup_not_found', {}, 404);
   const level = levelName(server);
@@ -115,6 +203,11 @@ export async function restoreBackup(server, name) {
   inst.setStatus('restoring');
   try {
     inst.log(t('restore_started', { name }));
+    if (isFull(name)) {
+      await restoreFull(server, file, keepWorld);
+      inst.log(t('restore_done', { folder: `${level}.before-restore` }));
+      return;
+    }
     if (fs.existsSync(worldDir)) {
       await fsp.rm(previous, { recursive: true, force: true });
       await fsp.rename(worldDir, previous);

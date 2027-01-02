@@ -68,6 +68,7 @@ label.check { display: flex; gap: 8px; align-items: center; margin-bottom: 12px;
 .grid2 { display: grid; grid-template-columns: 1fr 1fr; gap: 0 14px; }
 .card { background: var(--panel); border: 1px solid var(--border); border-radius: var(--radius); padding: 16px; }
 .warn-box { background: #2b2414; border: 1px solid #5c4b1f; border-radius: var(--radius); padding: 12px 14px; margin: 14px 0; }
+.info-box { background: #14222b; border: 1px solid #24506b; border-radius: var(--radius); padding: 12px 14px; margin: 14px 0; }
 .err-box { background: #2b1716; border: 1px solid #6b2f2b; border-radius: var(--radius); padding: 12px 14px; margin: 14px 0; }
 
 /* Header serveur */

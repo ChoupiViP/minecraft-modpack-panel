@@ -4,7 +4,7 @@ import fsp from 'node:fs/promises';
 import path from 'node:path';
 import crypto from 'node:crypto';
 import yauzl from 'yauzl';
-import { getInstance } from './process-manager.js';
+import { getInstance, isBusy } from './process-manager.js';
 import { findClientOnly } from './modrinth.js';
 import { err } from './i18n.js';
 
@@ -170,7 +170,7 @@ function safeFile(server, fileName) {
 }
 
 function ensureStopped(server) {
-  if (getInstance(server.id).proc) throw err('stop_before_mods', {}, 409);
+  if (getInstance(server.id).proc || isBusy(server.id)) throw err('stop_before_mods', {}, 409);
 }
 
 /**
@@ -216,7 +216,7 @@ export async function setModEnabled(server, fileName, enabled) {
   return target;
 }
 
-const sha1File = async (file) => crypto.createHash('sha1').update(await fsp.readFile(file)).digest('hex');
+export const sha1File = async (file) => crypto.createHash('sha1').update(await fsp.readFile(file)).digest('hex');
 
 /**
  * Désactive (.jar.disabled) les mods réservés aux joueurs, d'après leurs métadonnées, Modrinth et
