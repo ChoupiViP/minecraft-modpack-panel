@@ -6,6 +6,7 @@ import crypto from 'node:crypto';
 import yauzl from 'yauzl';
 import { getInstance, isBusy } from './process-manager.js';
 import { findClientOnly } from './modrinth.js';
+import { Moves } from './util.js';
 import { err } from './i18n.js';
 
 const META_FILES = [
@@ -23,7 +24,7 @@ const FILE_RE = /^[^/\\:*?"<>|]+\.jar(\.disabled)?$/i;
 const cache = new Map(); // "chemin|taille|mtime" -> métadonnées
 
 /** Lit certains fichiers texte d'un jar (zip) sans l'extraire. */
-function readJarEntries(file, wanted) {
+function readJarEntries(file, wanted, encoding = 'utf8') {
   return new Promise((resolve, reject) => {
     const found = new Map();
     yauzl.open(file, { lazyEntries: true, autoClose: true }, (e, zip) => {
@@ -37,7 +38,7 @@ function readJarEntries(file, wanted) {
           const chunks = [];
           stream.on('data', (c) => chunks.push(c));
           stream.on('end', () => {
-            found.set(entry.fileName, Buffer.concat(chunks).toString('utf8'));
+            found.set(entry.fileName, Buffer.concat(chunks).toString(encoding));
             zip.readEntry();
           });
           stream.on('error', () => zip.readEntry());
@@ -199,7 +200,7 @@ function safeFile(server, fileName) {
   return path.join(modsDir(server), fileName);
 }
 
-function ensureStopped(server) {
+export function ensureStopped(server) {
   if (getInstance(server.id).proc || isBusy(server.id)) throw err('stop_before_mods', {}, 409);
 }
 
@@ -276,6 +277,87 @@ export async function disableClientMods(server, { tagged = [], offlineOk = false
     await fsp.rename(file, `${file}.disabled`);
   }
   return targets;
+}
+
+/**
+ * Version de Java exigée par un .jar, d'après sa classe principale (et `depends.java` d'un mod Fabric) ; 0 si inconnue.
+ * Un plugin compilé pour un Java plus récent que celui du serveur n'est pas chargé.
+ */
+export async function requiredJava(file, server) {
+  const entries = await readJarEntries(file, META_FILES);
+  const mains = [];
+  let java = 0;
+  const yaml = hasPlugins(server) && (entries.get('paper-plugin.yml') || entries.get('plugin.yml'));
+  if (yaml) mains.push(yamlValue(yaml, 'main'));
+  else if (entries.has('fabric.mod.json')) {
+    try {
+      const j = JSON.parse(entries.get('fabric.mod.json'));
+      java = Number(String(j.depends?.java || '').match(/^>=\s*(\d+)$/)?.[1]) || 0;
+      for (const e of j.entrypoints?.main || []) mains.push(String(e?.value || e).split('::')[0]);
+    } catch {
+      /* JSON invalide : rien à en tirer */
+    }
+  }
+  const names = mains.filter(Boolean).map((m) => `${m.replaceAll('.', '/')}.class`);
+  // Octets 6 et 7 d'un .class : version du format, soit 44 + version de Java
+  for (const c of (await readJarEntries(file, names, 'latin1')).values()) java = Math.max(java, c.charCodeAt(6) * 256 + c.charCodeAt(7) - 44 || 0);
+  return java;
+}
+
+const hashes = new Map(); // "chemin|taille|mtime" -> empreinte
+
+/** Comme listMods, avec l'empreinte sha1 de chaque fichier (mémorisée : un gros modpack pèse plusieurs centaines de Mo). */
+export async function listHashedMods(server) {
+  const mods = await listMods(server);
+  for (const m of mods) {
+    const file = path.join(modsDir(server), m.fileName);
+    const { size, mtimeMs } = await fsp.stat(file);
+    const key = `${file}|${size}|${mtimeMs}`;
+    if (!hashes.has(key)) hashes.set(key, await sha1File(file));
+    m.sha1 = hashes.get(key);
+  }
+  return mods;
+}
+
+/**
+ * Ajoute des .jar déjà téléchargés ([{ file, fileName }], le mod demandé en premier puis ses dépendances) et
+ * réactive les fichiers `enable`. Un mod déjà présent sous un autre nom de fichier n'est pas ajouté en double.
+ * En cas d'erreur, le dossier retrouve son état d'avant.
+ */
+export async function installJars(server, jars, enable = []) {
+  ensureStopped(server);
+  const dir = modsDir(server);
+  await fsp.mkdir(dir, { recursive: true });
+  const present = await listMods(server);
+  const byId = new Map(present.filter((m) => m.modId).map((m) => [m.modId.toLowerCase(), m]));
+  const toEnable = new Set(enable);
+  const added = [];
+  const moves = new Moves();
+  try {
+    for (const [i, jar] of jars.entries()) {
+      const meta = await readMeta(jar.file, await fsp.stat(jar.file), hasPlugins(server));
+      if (meta.unreadable) throw err('mod_not_jar', {}, 400);
+      const dest = safeFile(server, jar.fileName);
+      const twin =
+        byId.get(meta.modId?.toLowerCase()) ||
+        present.find((m) => m.fileName.toLowerCase().replace(/\.disabled$/, '') === jar.fileName.toLowerCase());
+      if (twin) {
+        if (i === 0) throw err('mod_already', { name: twin.name || twin.fileName }, 409);
+        if (!twin.enabled) toEnable.add(twin.fileName);
+        continue;
+      }
+      const mod = { ...meta, fileName: jar.fileName, enabled: true };
+      if (meta.modId) byId.set(meta.modId.toLowerCase(), mod);
+      present.push(mod);
+      await moves.move(jar.file, dest);
+      added.push(mod.name || mod.fileName);
+    }
+    for (const f of toEnable) await moves.move(safeFile(server, f), path.join(dir, f.replace(/\.disabled$/i, '')));
+  } catch (e) {
+    await moves.undo();
+    throw e;
+  }
+  return added;
 }
 
 export async function deleteMod(server, fileName) {

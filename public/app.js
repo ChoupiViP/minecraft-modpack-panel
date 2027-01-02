@@ -716,7 +716,7 @@ async function renderPackSetup(modId, packName) {
 
 // ---------- Vue serveur ----------
 /** Paper a des plugins, pas des mods : texte adapté quand il existe. */
-const PLUGIN_TEXTS = ['mustStop', 'filterPh', 'count', 'uploaded', 'none', 'noMatch', 'deleted', 'restartHint'];
+const PLUGIN_TEXTS = ['find', 'findPh', 'findNone', 'installed', 'mustStop', 'filterPh', 'count', 'uploaded', 'none', 'noMatch', 'deleted', 'restartHint'];
 const hasPlugins = (s) => s?.software?.type === 'paper';
 function tm(s, key, params) {
   if (!hasPlugins(s)) return t(key, params);
@@ -1251,6 +1251,7 @@ async function loadMods(id) {
   const dis = data.running ? 'disabled' : '';
   box.innerHTML = `
     <div id="pack-card"></div>
+    <div id="catalog"></div>
     ${data.running ? `<div class="warn-box">${tm(srv, 'mods.mustStop')}</div>` : ''}
     <div class="row" style="margin-bottom:12px">
       <input id="mod-q" placeholder="${esc(tm(srv, 'mods.filterPh'))}" value="${esc(modsView.query)}" style="flex:1;min-width:180px">
@@ -1258,7 +1259,8 @@ async function loadMods(id) {
         .map((f) => `<option value="${f}" ${f === modsView.filter ? 'selected' : ''}>${t('mods.filter' + f[0].toUpperCase() + f.slice(1))}</option>`)
         .join('')}</select>
       ${hasPlugins(srv) ? '' : `<button class="btn" id="mod-disable-client" title="${esc(t('mods.disableClientTitle'))}" ${dis}>${t('mods.disableClient')}</button>`}
-      <label class="btn primary ${dis}" id="mod-upload-label">${t('mods.upload')}
+      ${can('mods') ? `<button class="btn primary" id="mod-find">${tm(srv, 'mods.find')}</button>` : ''}
+      <label class="btn ${dis}" id="mod-upload-label">${t('mods.upload')}
         <input type="file" id="mod-upload" accept=".jar" multiple hidden ${dis}></label>
     </div>
     <p class="small muted" id="mod-count"></p>
@@ -1266,7 +1268,14 @@ async function loadMods(id) {
     <p class="small muted" style="margin-top:12px">${tm(srv, 'mods.restartHint')}${data.running ? '' : ' · ' + t('mods.dropHint')}</p>`;
 
   renderPackCard(state.servers.get(id));
+  if (catalog.id !== id) Object.assign(catalog, CATALOG_EMPTY, { id });
+  renderCatalog();
 
+  $('#mod-find')?.addEventListener('click', () => {
+    catalog.open = !catalog.open;
+    renderCatalog();
+    if (catalog.open && !catalog.results.length) searchCatalog();
+  });
   $('#mod-q').addEventListener('input', (e) => {
     modsView.query = e.target.value;
     renderModList();
@@ -1349,6 +1358,145 @@ function renderModList() {
       if (ok) loadMods(id);
     }),
   );
+}
+
+// Recherche de mods et de plugins sur Modrinth et CurseForge
+const CATALOG_EMPTY = { open: false, source: 'modrinth', query: '', results: [], more: false, notice: '', loading: false, busy: false };
+const catalog = { id: null, ...CATALOG_EMPTY };
+
+function renderCatalog() {
+  const box = $('#catalog');
+  if (!box) return;
+  if (!catalog.open) {
+    box.innerHTML = '';
+    return;
+  }
+  const srv = state.servers.get(catalog.id);
+  const sources = hasPlugins(srv) ? ['modrinth'] : ['modrinth', 'curseforge'];
+  box.innerHTML = `<div class="card" style="margin-bottom:16px">
+    <form class="row" id="catalog-form">
+      <input name="q" value="${esc(catalog.query)}" placeholder="${esc(tm(srv, 'mods.findPh'))}" aria-label="${esc(tm(srv, 'mods.findPh'))}" style="flex:1;min-width:180px">
+      ${sources.length > 1 ? `<select name="source" aria-label="${esc(t('mods.source'))}">${sources
+        .map((s) => `<option value="${s}" ${s === catalog.source ? 'selected' : ''}>${{ modrinth: 'Modrinth', curseforge: 'CurseForge' }[s]}</option>`)
+        .join('')}</select>` : ''}
+      <button class="btn primary">${t('new.search')}</button>
+      <button type="button" class="btn" id="catalog-close">${t('common.close')}</button>
+    </form>
+    ${catalog.notice}
+    <div class="catalog-list" id="catalog-list">${catalog.results.map(catalogRow).join('')}</div>
+    ${catalog.loading ? `<p class="muted">${t('new.searching')}</p>` : ''}
+    ${!catalog.loading && !catalog.notice && !catalog.results.length ? `<p class="muted">${tm(srv, 'mods.findNone')}</p>` : ''}
+    ${catalog.more && !catalog.loading ? `<button class="btn sm" id="catalog-more" style="margin-top:10px">${t('mods.findMore')}</button>` : ''}
+  </div>`;
+  const form = $('#catalog-form');
+  const submit = () => {
+    catalog.query = form.q.value.trim();
+    catalog.source = form.source?.value || 'modrinth';
+    searchCatalog();
+  };
+  form.addEventListener('submit', (e) => {
+    e.preventDefault();
+    submit();
+  });
+  form.q.addEventListener('input', () => (catalog.query = form.q.value)); // gardé si l'onglet se redessine
+  form.source?.addEventListener('change', submit);
+  $('#catalog-close').addEventListener('click', () => {
+    catalog.open = false;
+    renderCatalog();
+  });
+  $('#catalog-more')?.addEventListener('click', () => searchCatalog(true));
+  box.querySelectorAll('[data-project]').forEach((b) => b.addEventListener('click', () => showPlan(b.dataset.project)));
+}
+
+const catalogRow = (r) => `<div class="mod-row">
+    <img class="mod-icon" src="${esc(r.logo || '/logo.svg')}" alt="" loading="lazy">
+    <div class="mod-main">
+      <div>${r.url ? link(r.url, r.name) : `<b>${esc(r.name)}</b>`} <span class="muted small">${esc(r.authors || '')} · ${t('new.downloads', { n: fmtNum(r.downloads) })}</span></div>
+      <div class="small muted mod-desc">${esc(r.summary || '')}</div>
+    </div>
+    ${r.installed ? `<span class="tag on">${t('mods.installedTag')}</span>` : `<button class="btn sm" data-project="${esc(r.id)}">${t('mods.install')}</button>`}
+    <div class="catalog-plan" data-plan="${esc(r.id)}"></div></div>`;
+
+let catalogSearch = 0; // seule la dernière recherche lancée s'affiche
+async function searchCatalog(more = false) {
+  const { id, source, query } = catalog;
+  const turn = ++catalogSearch;
+  const offset = more ? catalog.offset : 0;
+  Object.assign(catalog, { loading: true, notice: '', ...(more ? {} : { results: [], more: false }) });
+  renderCatalog();
+  let patch;
+  try {
+    const r = await api(`/servers/${id}/mods/search?source=${source}&q=${encodeURIComponent(query)}&offset=${offset}`);
+    const known = new Set(catalog.results.map((x) => x.id));
+    patch = {
+      results: more ? [...catalog.results, ...r.results.filter((x) => !known.has(x.id))] : r.results,
+      more: r.more,
+      offset: offset + 20,
+      notice: r.restricted ? `<div class="warn-box">${t('mods.cfRestricted')}</div>` : '',
+    };
+  } catch (e) {
+    patch = { notice: `<div class="err-box">${esc(e.message)}</div>` };
+  }
+  if (turn !== catalogSearch || catalog.id !== id) return;
+  Object.assign(catalog, patch, { loading: false });
+  renderCatalog();
+}
+
+/** Ce qui sera installé (le mod, ses dépendances, les avertissements), avec le bouton pour confirmer. */
+async function showPlan(project) {
+  const { id, source } = catalog;
+  const box = () => catalog.id === id && catalog.source === source && $(`[data-plan="${CSS.escape(project)}"]`);
+  const show = (html) => {
+    if (box()) box().innerHTML = html;
+  };
+  show(`<p class="small muted">${t('mods.planLoading')}</p>`);
+  let plan;
+  try {
+    plan = await api(`/servers/${id}/mods/plan?source=${source}&project=${encodeURIComponent(project)}`);
+  } catch (e) {
+    return show(`<div class="err-box">${esc(e.message)}</div>`);
+  }
+  if (!box()) return;
+  const [first, ...deps] = plan.files;
+  const names = (list) => `<b>${list.map(esc).join(', ')}</b>`;
+  const players = plan.files.filter((f) => f.forPlayers).map((f) => f.name);
+  const item = (f) => `${esc(f.name)} <span class="muted">${esc(f.version || '')} · ${fmtSize(f.size)}</span>`;
+  const lines = [];
+  if (first) lines.push(`${t('mods.planMain')} ${item(first)}`);
+  if (deps.length) lines.push(`${t('mods.planDeps')}<ul>${deps.map((f) => `<li>${item(f)}</li>`).join('')}</ul>`);
+  if (plan.enable.length) lines.push(t('mods.planEnable', { names: names(plan.enable) }));
+  if (players.length) lines.push(t('mods.planPlayers', { names: names(players) }));
+  const warn = [];
+  if (plan.missing.length) {
+    warn.push(`${t(first ? 'mods.planMissing' : 'mods.planManual')}<ul>${plan.missing.map((m) => `<li>${m.url ? link(m.url, m.name) : esc(m.name)}</li>`).join('')}</ul>`);
+  }
+  if (plan.conflicts.length) warn.push(t('mods.planConflicts', { names: names(plan.conflicts) }));
+  const srv = state.servers.get(id);
+  show(`${lines.map((l) => `<div>${l}</div>`).join('')}
+    ${warn.length ? `<div class="warn-box">${warn.map((l) => `<div>${l}</div>`).join('')}</div>` : ''}
+    ${first && modsView.running ? `<div class="warn-box">${tm(srv, 'mods.mustStop')}</div>` : ''}
+    ${first ? `<button class="btn primary sm" data-confirm ${modsView.running || catalog.busy ? 'disabled' : ''}>${t('mods.planConfirm')}</button>` : ''}`);
+  $('[data-confirm]', box())?.addEventListener('click', async (e) => {
+    e.target.disabled = true;
+    e.target.textContent = t('mods.installing');
+    catalog.busy = true;
+    const r = await act(() => api(`/servers/${id}/mods/install`, { method: 'POST', body: { source, project } }));
+    catalog.busy = false;
+    if (!r) {
+      if (e.target.isConnected) {
+        e.target.disabled = false;
+        e.target.textContent = t('mods.planConfirm');
+      }
+      return;
+    }
+    toast(tm(srv, 'mods.installed', { names: r.added.join(', ') }) + (r.java ? ' ' + t('mods.newJava', { v: r.java }) : ''));
+    if (r.java) srv.recommendedJava = r.java;
+    if (catalog.id === id) {
+      const added = new Set(r.added);
+      for (const x of catalog.results) if (String(x.id) === project || added.has(x.name)) x.installed = true;
+    }
+    if (state.view.name === 'server' && state.view.id === id && state.view.tab === 'mods') loadMods(id);
+  });
 }
 
 async function uploadMods(id, files) {

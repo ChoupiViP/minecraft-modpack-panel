@@ -6,6 +6,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/) and the p
 ## [Unreleased]
 
 ### Added
+- **Find and install mods and plugins** (Mods and Plugins tabs): search Modrinth (mods and Paper plugins, no key needed) or CurseForge (mods), filtered for the server's Minecraft version and loader. Before installing, the panel shows the version, the dependencies it will add, what the players also need, known conflicts and anything to download by hand. Files are verified, a mod already present is never added twice, a newer Java is used when a plugin needs it, and if anything fails the folder is left as it was.
 - **Servers without a modpack** (New server): Vanilla, Paper or Fabric, for any supported Minecraft version, without a CurseForge key. The server and the right Java are downloaded from the official sites, and the Vanilla and Paper files are verified. Minecraft versions for which Paper only has experimental builds are marked, and never selected by default.
 - **Plugins tab** for Paper servers, with the name, version and description of each plugin.
 - Vanilla 1.12 to 1.18 servers created from the panel are protected against the Log4Shell flaw (CVE-2021-44228) when they start.

@@ -19,6 +19,7 @@ A lightweight, self-hosted web panel to create and manage **modded Minecraft ser
 - **Players**: online list, op/deop, kick, ban/unban, whitelist, game mode and returning players.
 - **Performance**: live CPU, game core load (main thread), RAM and TPS with one-hour charts and lag warnings. TPS is read with `forge tps`, `neoforge tps` or `tick query` (1.20.3+), without cluttering the console.
 - **Mods**: list installed mods with their real name and version, enable/disable one in a click (handy when a mod crashes the server), add `.jar` files by drag and drop, and spot *client-only* mods. On Paper, the same tab manages **plugins**.
+- **Find mods and plugins** on Modrinth and CurseForge from the panel: only versions made for your server are offered, and their dependencies are installed too.
 - **One-click modpack update**: full backup first (world, mods, configs), old mods removed, your own mods and modified configs kept, and a button to go back to the previous version.
 - **Scheduled tasks**: nightly restart with in-game warnings (5 min and 1 min before), scheduled start/stop/backup/command, per day of the week.
 - **File manager**: browse the server folder, edit configs (`.toml`, `.json`, `.cfg`…) in the browser, upload, download and delete files.
@@ -177,6 +178,7 @@ The panel installs the required version into `data/java/` when it installs a mod
 - Some CurseForge API keys are not allowed to use full search or to list every version of a modpack. The panel then shows the featured modpacks and accepts a **project ID** (shown in the “About Project” box of the modpack page); versions come from the modpack's latest files.
 
 - Some mod authors don't allow downloads through the CurseForge API. The ones the server needs are listed with a link so you can download them manually (resource packs and client-only mods, according to CurseForge and Modrinth, are left out).
+- Plugins (Paper) are searched on Modrinth only. Searching mods on CurseForge needs an API key that allows it; otherwise, paste the project ID.
 - When a server is built from a client pack, the panel disables the *client-only* mods it recognizes through CurseForge and Modrinth. If one it missed crashes the server, disable it in the **Mods** tab.
 - Vanilla is offered from Minecraft 1.12, and Paper before 1.18.1 only in the last version of each branch (1.16.5, 1.12.2, 1.8.8…): the others are exposed to the Log4Shell flaw (CVE-2021-44228). The panel protects Vanilla 1.12 to 1.18 when it starts them.
 - Backups contain the world (all dimensions), not the data plugins keep in `plugins/`.
@@ -208,7 +210,8 @@ src/users.js            accounts, sessions, invitations and permissions
 src/botlink.js          Discord bot link (bot key, Cloudflare tunnel, bot settings)
 src/java.js             Java detection and download (Adoptium)
 src/curseforge.js       CurseForge API client
-src/modrinth.js         client-only mod lookup on Modrinth
+src/modrinth.js         Modrinth API: search, files, client-only mod lookup
+src/catalog.js          find and install mods and plugins with their dependencies
 src/i18n.js             backend messages (FR / EN)
 public/                 web UI (plain HTML/CSS/JS, no build step)
 public/i18n.js          UI translations (FR / EN)
