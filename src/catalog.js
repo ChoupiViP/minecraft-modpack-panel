@@ -50,12 +50,12 @@ function sourceFor(name, target) {
 }
 
 /** Retrouve un projet parmi les mods du serveur : par son identifiant, sinon par son nom. */
-async function installedFinder(server, source) {
+export async function installedFinder(server, source) {
   const mods = await listHashedMods(server);
   const ids = new Map(); // identifiant de projet -> mod
   if (source === 'modrinth') {
-    const projects = await modrinth.projectsOf(mods.map((m) => m.sha1));
-    for (const m of mods) if (projects.get(m.sha1)) ids.set(projects.get(m.sha1), m);
+    const versions = await modrinth.versionsOf(mods.map((m) => m.sha1));
+    for (const m of mods) if (versions.get(m.sha1)) ids.set(versions.get(m.sha1).project, m);
   } else if (server.pack) {
     const known = new Map((loadPack(server.id, server.pack.fileId)?.mods || []).map((m) => [m.file.toLowerCase(), m.project]));
     for (const m of mods) {
@@ -87,10 +87,33 @@ export async function planInstall(server, { source, project }) {
   if (!src.idRe.test(String(project))) throw err('mod_project_not_found', {}, 404);
   const installed = await installedFinder(server, source);
   const plan = { files: [], enable: [], missing: [], conflicts: [] };
-  const seen = new Set();
-  const queue = [{ id: source === 'curseforge' ? Number(project) : project }];
+  const item = await src.resolve(target, { id: source === 'curseforge' ? Number(project) : project });
+  if (installed.byId(item.id)) throw err('mod_already', { name: item.name }, 409);
+  if (!item.file) throw err('mod_no_version', { name: item.name, mc: target.mc }, 404);
+  if (!isServerMod({ gameVersions: item.gameVersions })) throw err('mod_client_only', { name: item.name }, 400);
+  if (item.blocked) plan.missing.push({ name: item.name, url: item.url }); // à prendre à la main
+  else {
+    plan.files.push(item);
+    await addDependencies(plan, src, target, installed);
+  }
+  return plan;
+}
 
-  for (let first = true; queue.length; first = false) {
+/** Complète un plan avec ce dont ses fichiers ont besoin et qui manque sur le serveur. */
+export async function addDependencies(plan, src, target, installed) {
+  const seen = new Set(plan.files.map((f) => f.id));
+  const queue = [];
+  const add = (item) => {
+    for (const id of item.conflicts) {
+      const other = installed.byId(id);
+      const name = other?.name || other?.fileName;
+      if (other?.enabled && !plan.conflicts.includes(name)) plan.conflicts.push(name);
+    }
+    queue.push(...item.requires);
+  };
+  plan.files.forEach(add);
+
+  while (queue.length) {
     const want = queue.shift();
     if (!want.id && !want.versionId) {
       plan.missing.push({ name: want.name || '?' }); // dépendance hors du site : seul son nom est connu
@@ -101,38 +124,28 @@ export async function planInstall(server, { source, project }) {
     try {
       item = await src.resolve(target, want);
     } catch (e) {
-      if (first || e.status !== 404) throw e;
+      if (e.status !== 404) throw e;
       plan.missing.push({ name: want.name || String(want.id || want.versionId) }); // projet retiré du site
       continue;
     }
     if (seen.has(item.id)) continue;
     seen.add(item.id);
-
-    const present = first ? installed.byId(item.id) : installed.find(item);
-    if (present && first) throw err('mod_already', { name: item.name }, 409);
+    const present = installed.find(item);
     if (present) {
       if (!present.enabled) plan.enable.push({ name: present.name || present.fileName, fileName: present.fileName });
       continue;
     }
-    if (first && !item.file) throw err('mod_no_version', { name: item.name, mc: target.mc }, 404);
-    if (first && !isServerMod({ gameVersions: item.gameVersions })) throw err('mod_client_only', { name: item.name }, 400);
     if (!item.file || item.blocked) plan.missing.push({ name: item.name, url: item.url });
     else plan.files.push(item);
-    if (first && item.blocked) break; // le mod lui-même est à prendre à la main
-    for (const id of item.conflicts) {
-      const other = installed.byId(id);
-      if (other?.enabled) plan.conflicts.push(other.name || other.fileName);
-    }
-    queue.push(...item.requires);
+    add(item);
     if (seen.size > MAX_FILES) throw err('mod_too_many_deps', {}, 400);
   }
-  return plan;
 }
 
 /** Version du plan destinée à l'interface. */
 export function publicPlan(plan) {
   return {
-    files: plan.files.map((f) => ({ name: f.name, version: f.version, size: f.file.size, forPlayers: Boolean(f.forPlayers) })),
+    files: plan.files.map((f) => ({ name: f.name, version: f.version, from: f.from, size: f.file.size, forPlayers: Boolean(f.forPlayers) })),
     enable: plan.enable.map((m) => m.name),
     missing: plan.missing,
     conflicts: plan.conflicts,
@@ -155,28 +168,40 @@ async function newerJava(server, jars) {
   return java;
 }
 
-/** Installe un mod ou un plugin avec ses dépendances : { added (le mod demandé en premier), java (nouveau Java, ou null) }. */
-export async function installProject(server, { source, project }) {
+/** Une seule installation ou mise à jour à la fois par serveur ; `fn` reçoit un dossier temporaire, vidé ensuite. */
+export async function exclusive(server, fn) {
   ensureStopped(server);
   if (installing.has(server.id)) throw err('mod_install_running', {}, 409);
   installing.add(server.id);
   const tmp = path.join(TMP_DIR, `${server.id}.mods`);
   try {
-    const plan = await planInstall(server, { source, project });
-    if (!plan.files.length) throw err('mod_manual_only', { name: plan.missing[0].name }, 400);
     await fsp.rm(tmp, { recursive: true, force: true });
-    // Noms de fichiers du site non utilisés ici : ils sont vérifiés par installJars
-    const jars = await pool(plan.files, 4, async ({ file }, i) => {
-      const dest = path.join(tmp, `${i}.jar`);
-      await downloadJar(file.url, dest, file.algo, file.hash, () => {});
-      return { file: dest, fileName: file.name };
-    });
-    const java = await newerJava(server, jars);
-    const added = await installJars(server, jars, plan.enable.map((m) => m.fileName));
-    if (java) updateServer(server.id, { javaMin: java }); // téléchargé au prochain démarrage
-    return { added, java };
+    return await fn(tmp);
   } finally {
     await fsp.rm(tmp, { recursive: true, force: true }).catch(() => {});
     installing.delete(server.id);
   }
 }
+
+/** Télécharge les fichiers d'un plan et vérifie le Java qu'ils demandent : { jars, java }. */
+export async function fetchPlan(server, plan, tmp) {
+  // Noms de fichiers du site non utilisés ici : ils sont vérifiés par installJars
+  const jars = await pool(plan.files, 4, async ({ file, replaces }, i) => {
+    const dest = path.join(tmp, `${i}.jar`);
+    await downloadJar(file.url, dest, file.algo, file.hash, () => {});
+    return { file: dest, fileName: file.name, replaces };
+  });
+  return { jars, java: await newerJava(server, jars) };
+}
+
+/** Installe un mod ou un plugin avec ses dépendances : { added (le mod demandé en premier), java (nouveau Java, ou null) }. */
+export const installProject = (server, { source, project }) =>
+  exclusive(server, async (tmp) => {
+    const plan = await planInstall(server, { source, project });
+    if (!plan.files.length) throw err('mod_manual_only', { name: plan.missing[0].name }, 400);
+    const { jars, java } = await fetchPlan(server, plan, tmp);
+    ensureStopped(server); // démarré pendant le téléchargement ?
+    const added = await installJars(server, jars, plan.enable.map((m) => m.fileName));
+    if (java) updateServer(server.id, { javaMin: java }); // téléchargé au prochain démarrage
+    return { added, java };
+  });

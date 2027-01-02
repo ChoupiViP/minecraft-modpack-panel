@@ -101,7 +101,7 @@ export async function resolveProject(target, { id, versionId }) {
   const project = await ask(`/project/${encodeURIComponent(id)}`);
   const version =
     pinned ||
-    pickVersion(await ask(`/project/${project.id}/version?loaders=${param(target.loaders)}&game_versions=${param([target.mc])}&include_changelog=false`));
+    pickVersion(await fetchVersions(target, project.id));
   const file = version && jarOf(version);
   const related = (type) => (version?.dependencies || []).filter((d) => d.dependency_type === type);
   return {
@@ -117,14 +117,36 @@ export async function resolveProject(target, { id, versionId }) {
   };
 }
 
-const projectBySha1 = new Map(); // empreinte -> identifiant de projet, ou null si Modrinth ne connaît pas le fichier
+const versionBySha1 = new Map(); // empreinte -> version, ou null si Modrinth ne connaît pas le fichier
 
-/** Identifiants de projet Modrinth de fichiers, d'après leur empreinte : Map sha1 -> identifiant. */
-export async function projectsOf(hashes) {
-  const unknown = hashes.filter((h) => !projectBySha1.has(h));
+/** Version Modrinth de fichiers, d'après leur empreinte : Map sha1 -> { project, number, type, date }, ou null. */
+export async function versionsOf(hashes) {
+  const unknown = hashes.filter((h) => !versionBySha1.has(h));
   if (unknown.length) {
     const found = await ask('/version_files', { hashes: unknown, algorithm: 'sha1' });
-    for (const h of unknown) projectBySha1.set(h, found[h]?.project_id || null);
+    for (const h of unknown) {
+      const v = found[h];
+      versionBySha1.set(h, v ? { project: v.project_id, number: v.version_number, type: v.version_type, date: v.date_published } : null);
+    }
   }
-  return new Map(hashes.map((h) => [h, projectBySha1.get(h)]));
+  return new Map(hashes.map((h) => [h, versionBySha1.get(h)]));
+}
+
+const STABILITY = ['release', 'beta', 'alpha'];
+const fetchVersions = (target, id) =>
+  ask(`/project/${id}/version?loaders=${param(target.loaders)}&game_versions=${param([target.mc])}&include_changelog=false`);
+
+/** Version plus récente que `current` (voir versionsOf) et au moins aussi stable, parmi celles du projet ; null sinon. */
+export function pickNewer(versions, current) {
+  const level = Math.max(0, STABILITY.indexOf(current.type));
+  const newer = versions.filter(
+    (v) => jarOf(v) && new Date(v.date_published) > new Date(current.date) && v.version_number !== current.number && STABILITY.indexOf(v.version_type) <= level,
+  );
+  return newer.sort((a, b) => new Date(b.date_published) - new Date(a.date_published))[0] || null;
+}
+
+/** Nouvelle version d'un mod installé : { id, number }, ou null. */
+export async function findUpdate(target, current) {
+  const v = pickNewer(await fetchVersions(target, current.project), current);
+  return v && { id: v.id, number: v.version_number };
 }

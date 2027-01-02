@@ -6,6 +6,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/) and the p
 ## [Unreleased]
 
 ### Added
+- **One-click mod and plugin updates** (Mods and Plugins tabs): new versions are looked up on Modrinth, for one mod or all of them, with the libraries they need. The world (and plugin data) is backed up first, and the previous versions can be put back in one click. Mods from a modpack are left out: they are updated with it.
+- **Backups of Paper servers include the `plugins` folder** (plugins, settings, permissions, regions, money...). When restoring, you choose between everything and the world only.
 - **Find and install mods and plugins** (Mods and Plugins tabs): search Modrinth (mods and Paper plugins, no key needed) or CurseForge (mods), filtered for the server's Minecraft version and loader. Before installing, the panel shows the version, the dependencies it will add, what the players also need, known conflicts and anything to download by hand. Files are verified, a mod already present is never added twice, a newer Java is used when a plugin needs it, and if anything fails the folder is left as it was.
 - **Servers without a modpack** (New server): Vanilla, Paper or Fabric, for any supported Minecraft version, without a CurseForge key. The server and the right Java are downloaded from the official sites, and the Vanilla and Paper files are verified. Minecraft versions for which Paper only has experimental builds are marked, and never selected by default.
 - **Plugins tab** for Paper servers, with the name, version and description of each plugin.
