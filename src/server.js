@@ -13,6 +13,7 @@ import * as backups from './backups.js';
 import { checkUpdate, checkCanUpdate, updatePack, recoverUpdates } from './updater.js';
 import { snapshot, savePack, forgetPack } from './pack-files.js';
 import { installPack, refreshMissingMods } from './installer.js';
+import { listVersions, checkSoftware, installSoftware } from './software.js';
 import { t, err } from './i18n.js';
 import { readProperties, setProperties } from './util.js';
 import { findJavaInstalls, recommendedJava, installJava, javaJobs, javaEvents, ensureServerJava } from './java.js';
@@ -345,25 +346,30 @@ app.get('/api/curseforge/modpacks/:modId/files', wrap(async (req, res) => {
   res.json(await cf.getModpackFiles(Number(req.params.modId)));
 }));
 
+// ---------- Serveurs sans modpack ----------
+app.get('/api/software/:type/versions', wrap(async (req, res) => res.json(await listVersions(req.params.type))));
+
 // ---------- Serveurs ----------
 app.get('/api/servers', (req, res) => res.json(store.listServers().filter((s) => canSee(req, s.id)).map(publicServer)));
 
 app.get('/api/servers/:id', wrap(async (req, res) => res.json(publicServer(serverOr404(req)))));
 
 app.post('/api/servers', wrap(async (req, res) => {
-  const { name, modId, fileId, packName, versionName, port, ramMB, javaPath, acceptEula } = req.body;
+  const { name, software, modId, fileId, packName, versionName, port, ramMB, javaPath, acceptEula } = req.body;
   if (!acceptEula) throw err('eula_required', {}, 400);
-  if (!modId || !fileId) throw err('no_modpack', {}, 400);
+  if (!software && (!modId || !fileId)) throw err('no_modpack', {}, 400);
+  const chosen = software ? await checkSoftware(software) : null;
   const p = Number(port) || 25565;
   if (store.listServers().some((s) => Number(s.port) === p)) {
     throw err('port_used_other', { port: p }, 400);
   }
   const server = store.createServer({
-    name: name || packName,
+    name: name || packName || `${chosen.type} ${chosen.version}`,
     port: p,
     ramMB: Number(ramMB) || undefined,
     javaPath: javaPath || undefined,
-    pack: { modId: Number(modId), fileId: Number(fileId), name: packName, version: versionName },
+    pack: chosen ? null : { modId: Number(modId), fileId: Number(fileId), name: packName, version: versionName },
+    software: chosen,
   });
   users.grantServer(req.user, server.id);
   runInstall(server);
@@ -374,10 +380,16 @@ function runInstall(server) {
   const inst = pm.getInstance(server.id);
   inst.logs = [];
   inst.setStatus('installing');
-  installPack(server, (l) => inst.log(l))
-    .then(async ({ result, projects }) => {
-      // Contenu d'origine du modpack : permet ensuite de le mettre à jour sans toucher aux fichiers du joueur
-      savePack(server.id, server.pack.fileId, await snapshot(server.dir, { projects, missing: result.missingMods }));
+  const log = (l) => inst.log(l);
+  const install = async () => {
+    if (server.software) return installSoftware(server, log);
+    const { result, projects } = await installPack(server, log);
+    // Contenu d'origine du modpack : permet ensuite de le mettre à jour sans toucher aux fichiers du joueur
+    savePack(server.id, server.pack.fileId, await snapshot(server.dir, { projects, missing: result.missingMods }));
+    return result;
+  };
+  install()
+    .then((result) => {
       store.updateServer(server.id, { ...result, installed: true });
       inst.log(t('install_done', { loader: result.loader, mc: result.mcVersion || '?' }));
       inst.setStatus('stopped');

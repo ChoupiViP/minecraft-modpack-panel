@@ -536,10 +536,104 @@ function nextFreePort() {
   return p;
 }
 
-async function renderNew() {
+const SERVER_TYPES = ['pack', 'vanilla', 'paper', 'fabric'];
+let newType = 'pack';
+
+function renderNew() {
   main.innerHTML = `
     <h1>${t('new.title')}</h1>
     <p class="muted">${t('new.subtitle')}</p>
+    <div class="types">${SERVER_TYPES.map(
+      (k) => `<button class="type" data-type="${k}"><b>${t(`new.type.${k}`)}</b><span class="small muted">${t(`new.type.${k}Help`)}</span></button>`,
+    ).join('')}</div>
+    <div id="new-body"></div>`;
+  const show = (type) => {
+    newType = type;
+    main.querySelectorAll('.type').forEach((b) => {
+      b.classList.toggle('active', b.dataset.type === type);
+      b.setAttribute('aria-pressed', b.dataset.type === type);
+    });
+    if (type === 'pack') renderPackSearch();
+    else renderSoftwareSetup(type);
+  };
+  main.querySelectorAll('.type').forEach((b) => b.addEventListener('click', () => show(b.dataset.type)));
+  show(newType);
+}
+
+/** Champs communs à tous les nouveaux serveurs, puis envoi. `extra(form)` : ce qui est propre au type de serveur. */
+function createForm(box, { title, name, ramMB, before, java = '', after = '' }, extra) {
+  box.innerHTML = `
+    <div class="card form" style="margin-top:24px">
+      <h2 style="margin-top:0">${esc(title)}</h2>
+      <form id="create-form">
+        ${before}
+        <div class="grid2">
+          <label class="field"><span>${t('new.name')}</span><input name="name" value="${esc(name)}" required></label>
+          <label class="field"><span>${t('new.port')}</span><input name="port" type="number" value="${nextFreePort()}" min="1024" max="65535"></label>
+          <label class="field"><span>${t('new.ram')}</span><input name="ramMB" type="number" min="1024" step="512" value="${esc(ramMB)}"></label>
+          ${java}
+        </div>
+        ${after}
+        <label class="check"><input type="checkbox" name="acceptEula" required>
+          ${t('new.eula', { link: link('https://aka.ms/MinecraftEULA', t('new.eulaLink')) })}</label>
+        <button class="btn primary">${t('new.create')}</button>
+      </form>
+    </div>`;
+  $('#create-form', box).addEventListener('submit', async (e) => {
+    e.preventDefault();
+    const form = e.target;
+    const button = $('button', form);
+    button.disabled = true; // un double clic créerait deux serveurs
+    const f = Object.fromEntries(new FormData(form));
+    const server = await act(() => api('/servers', { method: 'POST', body: { ...f, acceptEula: !!f.acceptEula, ...extra(form) } }));
+    button.disabled = false;
+    if (server) {
+      state.servers.set(server.id, server);
+      navigate({ name: 'server', id: server.id, tab: 'console' });
+    }
+  });
+}
+
+/** Serveur sans modpack : choix de la version de Minecraft. */
+async function renderSoftwareSetup(type) {
+  const box = $('#new-body');
+  box.innerHTML = `<p class="muted" style="margin-top:16px">${t('new.loadingVersions')}</p>`;
+  const here = () => newType === type && box.isConnected;
+  let versions, settings;
+  try {
+    [versions, settings] = await Promise.all([api(`/software/${type}/versions`), api('/settings')]);
+  } catch (e) {
+    if (!here()) return;
+    box.innerHTML = `<div class="err-box">${esc(e.message)} <button class="btn sm" id="retry-versions">${t('alerts.retry')}</button></div>`;
+    $('#retry-versions').addEventListener('click', () => renderSoftwareSetup(type));
+    return;
+  }
+  if (!here()) return;
+  const first = versions.find((v) => !v.experimental) || versions[0];
+  const title = t(`new.type.${type}`);
+  createForm(
+    box,
+    {
+      title,
+      name: title,
+      ramMB: settings.defaultRamMB,
+      before: `<label class="field"><span>${t('new.mcVersion')}</span>
+        <select name="version">${versions
+          .map((v) => `<option value="${esc(v.id)}" ${v === first ? 'selected' : ''}>${esc(v.id)}${v.experimental ? ' ' + t('new.experimental') : ''}</option>`)
+          .join('')}</select>
+        <span class="small muted">${t('new.javaAuto')}</span></label>
+        <div class="warn-box hidden" id="experimental-hint">${t('new.experimentalHint')}</div>`,
+      after: `<p class="small muted" style="margin-top:0">${t(`new.${type}Note`)}</p>`,
+    },
+    (form) => ({ version: undefined, software: { type, version: form.version.value } }),
+  );
+  $('#create-form', box).version.addEventListener('change', (e) =>
+    $('#experimental-hint', box).classList.toggle('hidden', !versions.find((v) => v.id === e.target.value)?.experimental),
+  );
+}
+
+function renderPackSearch() {
+  $('#new-body').innerHTML = `
     <form id="search-form" class="row" style="margin-top:16px">
       <input name="q" placeholder="${esc(t('new.searchPh'))}" style="flex:1;min-width:220px" autofocus>
       <input name="version" placeholder="${esc(t('new.versionPh'))}" style="width:170px">
@@ -598,11 +692,13 @@ async function renderPackSetup(modId, packName) {
   });
   if (!files) return;
   const releaseLabel = { 1: '', 2: ' [beta]', 3: ' [alpha]' };
-  box.innerHTML = `
-    <div class="card form" style="margin-top:24px">
-      <h2 style="margin-top:0">${esc(packName)}</h2>
-      <form id="create-form">
-        <label class="field"><span>${t('new.packVersion')}</span>
+  createForm(
+    box,
+    {
+      title: packName,
+      name: packName,
+      ramMB: settings.defaultRamMB,
+      before: `<label class="field"><span>${t('new.packVersion')}</span>
           <select name="fileId">${files
             .map(
               (f) => `<option value="${f.id}">${esc(f.name)}${releaseLabel[f.releaseType] || ''} — MC ${esc(
@@ -611,55 +707,47 @@ async function renderPackSetup(modId, packName) {
             )
             .join('')}</select>
           <span class="small muted">${t('new.serverPackHint')}</span>
-        </label>
-        <div class="grid2">
-          <label class="field"><span>${t('new.name')}</span><input name="name" value="${esc(packName)}" required></label>
-          <label class="field"><span>${t('new.port')}</span><input name="port" type="number" value="${nextFreePort()}" min="1024" max="65535"></label>
-          <label class="field"><span>${t('new.ram')}</span><input name="ramMB" type="number" min="1024" step="512" value="${esc(settings.defaultRamMB)}"></label>
-          <label class="field"><span>Java</span>${javaSelect('javaPath', settings.defaultJavaPath, javas)}</label>
-        </div>
-        <label class="check"><input type="checkbox" name="acceptEula" required>
-          ${t('new.eula', { link: link('https://aka.ms/MinecraftEULA', t('new.eulaLink')) })}</label>
-        <button class="btn primary">${t('new.create')}</button>
-      </form>
-    </div>`;
-  $('#create-form').addEventListener('submit', async (e) => {
-    e.preventDefault();
-    const f = Object.fromEntries(new FormData(e.target));
-    const sel = e.target.fileId;
-    const server = await act(() =>
-      api('/servers', {
-        method: 'POST',
-        body: { ...f, acceptEula: !!f.acceptEula, modId, packName, versionName: sel.options[sel.selectedIndex].text.split(' — ')[0] },
-      }),
-    );
-    if (server) {
-      state.servers.set(server.id, server);
-      navigate({ name: 'server', id: server.id, tab: 'console' });
-    }
-  });
+        </label>`,
+      java: `<label class="field"><span>Java</span>${javaSelect('javaPath', settings.defaultJavaPath, javas)}</label>`,
+    },
+    (form) => ({ modId, packName, versionName: form.fileId.options[form.fileId.selectedIndex].text.split(' — ')[0] }),
+  );
 }
 
 // ---------- Vue serveur ----------
+/** Paper a des plugins, pas des mods : texte adapté quand il existe. */
+const PLUGIN_TEXTS = ['mustStop', 'filterPh', 'count', 'uploaded', 'none', 'noMatch', 'deleted', 'restartHint'];
+const hasPlugins = (s) => s?.software?.type === 'paper';
+function tm(s, key, params) {
+  if (!hasPlugins(s)) return t(key, params);
+  if (key === 'tabs.mods') return t('tabs.plugins');
+  const k = key.replace('mods.', '');
+  return t(PLUGIN_TEXTS.includes(k) ? `plugins.${k}` : key, params);
+}
+
 function renderServer() {
   const s = state.servers.get(state.view.id);
   const tab = state.view.tab || 'console';
   const tabs = ['console', 'players', 'perf', 'mods', 'files', 'schedules', 'settings', 'backups'].filter(
-    (k) => (k !== 'files' || can('files')) && (k !== 'settings' || can('config') || can('delete')),
+    (k) => (k !== 'mods' || s.software?.type !== 'vanilla') && (k !== 'files' || can('files')) && (k !== 'settings' || can('config') || can('delete')),
   );
   main.innerHTML = `
     <div class="server-head">
       <div style="flex:1;min-width:260px">
         <h1>${esc(s.name)}</h1>
-        <div class="muted small">${esc(s.pack?.name || '')} ${esc(s.pack?.version || '')}
-          ${s.loader ? ' · ' + esc(s.loader) : ''}${s.mcVersion ? ' · MC ' + esc(s.mcVersion) : ''} · port ${esc(s.port)}</div>
+        <div class="muted small">${[
+          s.pack && `${s.pack.name || ''} ${s.pack.version || ''}`.trim(),
+          s.loader || s.software?.type,
+          (s.mcVersion || s.software?.version) && `MC ${s.mcVersion || s.software.version}`,
+          `port ${s.port}`,
+        ].filter(Boolean).map(esc).join(' · ')}</div>
         <div class="row" style="margin-top:10px" id="status-line"></div>
       </div>
       <div class="row" id="controls"></div>
     </div>
     <div id="alerts"></div>
     <div class="tabs">${tabs
-      .map((k) => `<button class="tab ${k === tab ? 'active' : ''}" data-tab="${k}">${t('tabs.' + k)}</button>`)
+      .map((k) => `<button class="tab ${k === tab ? 'active' : ''}" data-tab="${k}">${k === 'mods' ? tm(s, 'tabs.mods') : t('tabs.' + k)}</button>`)
       .join('')}${can('files') ? `<button class="tab ${tab === 'properties' ? 'active' : ''}" data-tab="properties">server.properties</button>` : ''}</div>
     <div id="tab-content"></div>`;
   main.querySelectorAll('.tab').forEach((b) =>
@@ -1147,6 +1235,7 @@ async function tabMods(s) {
 }
 
 async function loadMods(id) {
+  const srv = state.servers.get(id);
   refreshMissing(id);
   const box = $('#tab-content');
   let data;
@@ -1162,19 +1251,19 @@ async function loadMods(id) {
   const dis = data.running ? 'disabled' : '';
   box.innerHTML = `
     <div id="pack-card"></div>
-    ${data.running ? `<div class="warn-box">${t('mods.mustStop')}</div>` : ''}
+    ${data.running ? `<div class="warn-box">${tm(srv, 'mods.mustStop')}</div>` : ''}
     <div class="row" style="margin-bottom:12px">
-      <input id="mod-q" placeholder="${esc(t('mods.filterPh'))}" value="${esc(modsView.query)}" style="flex:1;min-width:180px">
-      <select id="mod-filter">${['all', 'enabled', 'disabled', 'client']
+      <input id="mod-q" placeholder="${esc(tm(srv, 'mods.filterPh'))}" value="${esc(modsView.query)}" style="flex:1;min-width:180px">
+      <select id="mod-filter">${['all', 'enabled', 'disabled', ...(hasPlugins(srv) ? [] : ['client'])]
         .map((f) => `<option value="${f}" ${f === modsView.filter ? 'selected' : ''}>${t('mods.filter' + f[0].toUpperCase() + f.slice(1))}</option>`)
         .join('')}</select>
-      <button class="btn" id="mod-disable-client" title="${esc(t('mods.disableClientTitle'))}" ${dis}>${t('mods.disableClient')}</button>
+      ${hasPlugins(srv) ? '' : `<button class="btn" id="mod-disable-client" title="${esc(t('mods.disableClientTitle'))}" ${dis}>${t('mods.disableClient')}</button>`}
       <label class="btn primary ${dis}" id="mod-upload-label">${t('mods.upload')}
         <input type="file" id="mod-upload" accept=".jar" multiple hidden ${dis}></label>
     </div>
     <p class="small muted" id="mod-count"></p>
     <div id="mod-list" class="mod-list ${data.running ? '' : 'droppable'}"></div>
-    <p class="small muted" style="margin-top:12px">${t('mods.restartHint')}${data.running ? '' : ' · ' + t('mods.dropHint')}</p>`;
+    <p class="small muted" style="margin-top:12px">${tm(srv, 'mods.restartHint')}${data.running ? '' : ' · ' + t('mods.dropHint')}</p>`;
 
   renderPackCard(state.servers.get(id));
 
@@ -1186,7 +1275,7 @@ async function loadMods(id) {
     modsView.filter = e.target.value;
     renderModList();
   });
-  $('#mod-disable-client').addEventListener('click', async (e) => {
+  $('#mod-disable-client')?.addEventListener('click', async (e) => {
     e.target.disabled = true; // plusieurs secondes sur un gros modpack
     const r = await act(() => api(`/servers/${id}/mods/disable-client`, { method: 'POST' }));
     if (r) {
@@ -1214,6 +1303,7 @@ async function loadMods(id) {
 function renderModList() {
   const list = $('#mod-list');
   if (!list) return;
+  const srv = state.servers.get(modsView.id);
   const { mods, running, query, filter } = modsView;
   const q = query.trim().toLowerCase();
   const shown = mods.filter((m) => {
@@ -1222,7 +1312,7 @@ function renderModList() {
     if (filter === 'client' && !m.clientOnly) return false;
     return !q || [m.name, m.modId, m.fileName, m.description].some((v) => String(v || '').toLowerCase().includes(q));
   });
-  $('#mod-count').textContent = t('mods.count', { n: mods.length, enabled: mods.filter((m) => m.enabled).length });
+  $('#mod-count').textContent = tm(srv, 'mods.count', { n: mods.length, enabled: mods.filter((m) => m.enabled).length });
   const dis = running ? 'disabled' : '';
   list.innerHTML = shown.length
     ? shown
@@ -1241,7 +1331,7 @@ function renderModList() {
         </div></div>`,
         )
         .join('')
-    : `<p class="muted">${mods.length ? t('mods.noMatch') : t('mods.none')}</p>`;
+    : `<p class="muted">${mods.length ? tm(srv, 'mods.noMatch') : tm(srv, 'mods.none')}</p>`;
 
   const id = modsView.id;
   list.querySelectorAll('[data-toggle]').forEach((b) =>
@@ -1255,7 +1345,7 @@ function renderModList() {
   list.querySelectorAll('[data-delmod]').forEach((b) =>
     b.addEventListener('click', async () => {
       if (!confirm(t('mods.deleteConfirm', { name: b.dataset.name }))) return;
-      const ok = await act(() => api(`/servers/${id}/mods/${encodeURIComponent(b.dataset.delmod)}`, { method: 'DELETE' }), t('mods.deleted'));
+      const ok = await act(() => api(`/servers/${id}/mods/${encodeURIComponent(b.dataset.delmod)}`, { method: 'DELETE' }), tm(srv, 'mods.deleted'));
       if (ok) loadMods(id);
     }),
   );
@@ -1263,6 +1353,7 @@ function renderModList() {
 
 async function uploadMods(id, files) {
   if (!files.length) return;
+  const srv = state.servers.get(id);
   let added = 0;
   for (const file of files) {
     toast(t('mods.uploading', { name: file.name }));
@@ -1280,7 +1371,7 @@ async function uploadMods(id, files) {
       await new Promise((r) => setTimeout(r, 1500));
     }
   }
-  if (added) toast(t('mods.uploaded', { n: added }));
+  if (added) toast(tm(srv, 'mods.uploaded', { n: added }));
   loadMods(id);
 }
 

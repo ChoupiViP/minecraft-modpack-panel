@@ -6,6 +6,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/) and the p
 ## [Unreleased]
 
 ### Added
+- **Servers without a modpack** (New server): Vanilla, Paper or Fabric, for any supported Minecraft version, without a CurseForge key. The server and the right Java are downloaded from the official sites, and the Vanilla and Paper files are verified. Minecraft versions for which Paper only has experimental builds are marked, and never selected by default.
+- **Plugins tab** for Paper servers, with the name, version and description of each plugin.
+- Vanilla 1.12 to 1.18 servers created from the panel are protected against the Log4Shell flaw (CVE-2021-44228) when they start.
+- TPS on Paper before 1.20.3.
 - **One-click panel update** (Settings → Panel update, owner only): the panel checks GitHub for a new version, downloads it, installs its dependencies and tries it out while the servers keep running. It then stops the servers cleanly (players are warned), replaces its files, restarts and starts the servers that were running. If the new version does not start, the previous one is restored. `data/` and `panel-config.cmd` are kept. To make this possible, the panel now runs in a child process watched by the one you start.
 - **Accounts and several managers**: the first launch creates the **owner** account. The owner invites other people with a single-use link (valid 7 days) and chooses, per account, which servers they can see and what they can do (start/stop, console commands, players, mods, files, schedules, backups, server settings, create/delete servers, panel settings), with Viewer / Moderator / Manager / Administrator presets. Changes apply immediately; deleting an account or changing a password signs it out. Passwords are hashed with scrypt, sessions use a signed `HttpOnly` cookie, sign-in is blocked for 15 minutes after 10 failures, and live console/status events are only sent to accounts with access to the server.
 - **Easy Windows install**: `install.ps1` (one PowerShell line) or `install-windows.cmd` (double-click) installs Node.js if needed, the panel and its dependencies, asks whether to open the panel to the local network, and creates Desktop and Start menu shortcuts. `start-panel.cmd` starts the panel and opens the browser. Running the installer again updates the panel and keeps `data/`.
@@ -16,6 +20,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/) and the p
 - **Game core load** (Performance tab): tile and one-hour chart showing how much of each 50 ms tick Minecraft's main thread uses. Above 100% the server lags, even when the CPU of the whole machine looks low.
 
 ### Fixed
+- A backup could hang forever, with world saving turned off, when the server replaced a file during the copy (seen on Minecraft 1.16.5). The panel now waits until the save is really finished, and starts the copy again if a file disappears.
+- Backups and restores now include the Nether and the End when they have their own folders (`world_nether`, `world_the_end`), as on Paper.
 - A mod to download manually is no longer requested once its file is in the `mods` folder, whether it was added from the panel or copied there by hand.
 - The list of mods to download manually no longer includes files the server doesn't need: resource packs, shaders and client-only mods (according to CurseForge tags and Modrinth). Lists of already installed servers are cleaned up when the panel starts.
 - Client-only mods that keep a server from starting (Oculus, WaterMedia...) are now disabled when a server is built from a client pack. On an already installed server, use **Mods → Disable client-only mods**. Mods that a server mod depends on are left enabled.

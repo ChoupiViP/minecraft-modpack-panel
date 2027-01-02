@@ -138,6 +138,17 @@ export async function pool(items, limit, fn) {
   return results;
 }
 
+/** La version de Minecraft `mc` est-elle au moins `target` ? */
+export function mcAtLeast(mc, target) {
+  if (!mc) return false;
+  const a = mc.split('.').map(Number);
+  const b = target.split('.').map(Number);
+  for (let i = 0; i < 3; i++) {
+    if ((a[i] || 0) !== (b[i] || 0)) return (a[i] || 0) > (b[i] || 0);
+  }
+  return true;
+}
+
 /** Lecture / écriture de server.properties en conservant l'ordre et les commentaires. */
 export function readProperties(file) {
   const map = {};

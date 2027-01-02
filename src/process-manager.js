@@ -2,6 +2,7 @@
 import { EventEmitter } from 'node:events';
 import { spawn } from 'node:child_process';
 import { detectLaunch } from './installer.js';
+import { safetyArgs } from './software.js';
 import { getServer } from './store.js';
 import { lineSplitter } from './util.js';
 import { t, err } from './i18n.js';
@@ -113,6 +114,7 @@ export function start(server) {
     '-Dfile.encoding=UTF-8',
     '-Dstdout.encoding=UTF-8',
     '-Dstderr.encoding=UTF-8',
+    ...safetyArgs(server),
     ...launch.args,
     'nogui',
   ];
