@@ -326,6 +326,7 @@ const ROUTES = [
   ['GET', new RegExp(`^${S}$`), 'view'],
   ['PATCH', new RegExp(`^${S}$`), 'config'],
   ['DELETE', new RegExp(`^${S}$`), 'delete'],
+  ['*', new RegExp(`^${S}/discord(/test)?$`), 'config'],
   ['POST', new RegExp(`^${S}/reinstall$`), 'config'],
   ['*', new RegExp(`^${S}/update$`), 'config'],
   ['POST', new RegExp(`^${S}/(start|stop|restart|kill)$`), 'control'],

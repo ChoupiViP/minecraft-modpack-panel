@@ -26,7 +26,7 @@ import { normalizeSchedules, nextRun, startScheduler } from './scheduler.js';
 import * as files from './files.js';
 import { listCrashes, latestCrash } from './crashes.js';
 import { autostartStatus, enableAutostart, disableAutostart } from './autostart.js';
-import { startNotifications, sendTest, WEBHOOK_RE, EVENT_TYPES, DEFAULT_EVENTS } from './notify.js';
+import { startNotifications, sendTest, serverDiscord, updateServerDiscord, notifyTarget, cleanWebhook, cleanEvents, DEFAULT_EVENTS } from './notify.js';
 import * as botlink from './botlink.js';
 import * as update from './update.js';
 import * as users from './users.js';
@@ -252,7 +252,7 @@ app.use('/api', (req, res, next) => {
 app.use(express.static(path.join(store.ROOT, 'public')));
 
 /** Le compte (ou le bot, sans compte) peut-il voir ce serveur ? */
-const canSee = (req, id) => !req.user || users.canAccessServer(req.user, id);
+const canSee = (req, id) => (req.user ? users.canAccessServer(req.user, id) : botlink.botCanSee(id));
 
 function serverOr404(req) {
   const s = store.getServer(req.params.id);
@@ -261,7 +261,9 @@ function serverOr404(req) {
 }
 
 function publicServer(s) {
-  return { ...s, missingMods: stillMissing(s), runtime: pm.getInstance(s.id).summary(), recommendedJava: serverJava(s) };
+  const { mode, bot } = serverDiscord(s);
+  // Le webhook est un secret : seulement (et masqué) par /api/servers/:id/discord
+  return { ...s, discord: { mode, bot }, missingMods: stillMissing(s), runtime: pm.getInstance(s.id).summary(), recommendedJava: serverJava(s) };
 }
 
 // ---------- Utilisateurs (propriétaire seulement) ----------
@@ -331,14 +333,9 @@ app.put('/api/settings', wrap(async (req, res) => {
   if (defaultJavaPath) patch.defaultJavaPath = String(defaultJavaPath);
   if (defaultRamMB) patch.defaultRamMB = Number(defaultRamMB);
   if (language === 'fr' || language === 'en') patch.language = language;
-  if (typeof discordWebhook === 'string' && !discordWebhook.startsWith('••')) {
-    const url = discordWebhook.trim();
-    if (url && !WEBHOOK_RE.test(url)) throw err('webhook_invalid', {}, 400);
-    patch.discordWebhook = url;
-  }
-  if (discordEvents && typeof discordEvents === 'object') {
-    patch.discordEvents = Object.fromEntries(EVENT_TYPES.map((k) => [k, Boolean(discordEvents[k])]));
-  }
+  const webhook = cleanWebhook(discordWebhook);
+  if (webhook !== undefined) patch.discordWebhook = webhook;
+  if (discordEvents && typeof discordEvents === 'object') patch.discordEvents = cleanEvents(discordEvents);
   store.updateSettings(patch);
   res.json({ ok: true });
 }));
@@ -411,8 +408,11 @@ app.post('/api/bot/ping', wrap(async (req, res) => {
   await botlink.pingBot();
   res.json(botlink.botLinkStatus());
 }));
-app.get('/api/bot-config', (req, res) => res.json(botlink.getBotConfig()));
-app.put('/api/bot-config', wrap(async (req, res) => res.json(botlink.updateBotConfig(req.body))));
+app.get('/api/bot-config', (req, res) => res.json(req.user ? botlink.getBotConfig() : botlink.botConfigForBot()));
+app.put('/api/bot-config', wrap(async (req, res) => {
+  const config = botlink.updateBotConfig(req.body, { fromBot: !req.user });
+  res.json(req.user ? config : botlink.botConfigForBot(config));
+}));
 
 app.get('/api/java', wrap(async (req, res) => {
   res.json({ installs: await findJavaInstalls({ fresh: req.query.fresh === '1' }), downloading: javaJobs() });
@@ -550,6 +550,34 @@ app.patch('/api/servers/:id', wrap(async (req, res) => {
     setProperties(path.join(s.dir, 'server.properties'), { 'server-port': p });
   }
   res.json(publicServer(store.updateServer(s.id, patch)));
+}));
+
+// Discord, serveur par serveur : notifications et accès du bot
+function publicDiscord(s) {
+  const d = serverDiscord(s);
+  return {
+    mode: d.mode,
+    bot: d.bot,
+    webhook: mask(d.webhook, 6),
+    events: { ...DEFAULT_EVENTS, ...d.events },
+    panelWebhook: Boolean(store.getSettings().discordWebhook),
+    canTest: Boolean(notifyTarget(s).webhook),
+  };
+}
+app.get('/api/servers/:id/discord', wrap(async (req, res) => res.json(publicDiscord(serverOr404(req)))));
+app.put('/api/servers/:id/discord', wrap(async (req, res) => {
+  const s = serverOr404(req);
+  const { mode, webhook, events, bot } = req.body || {};
+  const before = serverDiscord(s).bot;
+  // Montrer un serveur au bot donne sa console à des membres Discord : réservé au droit « paramètres du panel »
+  if (typeof bot === 'boolean' && bot !== before && !users.hasPermission(req.user, 'panel')) throw err('forbidden', {}, 403);
+  updateServerDiscord(s, { mode, webhook, events, bot });
+  if (serverDiscord(s).bot !== before) disconnectBot(); // il se reconnecte aussitôt et recharge serveurs et salons
+  res.json(publicDiscord(s));
+}));
+app.post('/api/servers/:id/discord/test', wrap(async (req, res) => {
+  await sendTest(serverOr404(req));
+  res.json({ ok: true });
 }));
 
 app.delete('/api/servers/:id', wrap(async (req, res) => {
@@ -765,21 +793,24 @@ httpServer.on('upgrade', (req, socket, head) => {
     wss.emit('connection', ws, req);
   });
 });
-// Nouvelle clé du bot : l'ancienne connexion du bot est coupée
-botlink.onSecretChange(() => {
+function disconnectBot() {
   for (const c of wss.clients) if (c.isBot) c.terminate();
-});
+}
+// Nouvelle clé du bot : l'ancienne connexion du bot est coupée
+botlink.onSecretChange(disconnectBot);
 /** Compte supprimé ou mot de passe changé : ses connexions en direct sont coupées. */
 function disconnectUser(id) {
   for (const c of wss.clients) if (c.userId === id) c.terminate();
 }
 
-/** Envoie un évènement ; ceux d'un serveur ne vont qu'aux comptes qui y ont accès. */
+/** Envoie un évènement ; ceux d'un serveur ne vont qu'aux comptes (et au bot) qui y ont accès. */
 function broadcast(msg) {
   const data = JSON.stringify(msg);
   for (const c of wss.clients) {
     if (c.readyState !== 1) continue;
-    if (!c.isBot) {
+    if (c.isBot) {
+      if (msg.id && msg.type !== 'java' && !botlink.botCanSee(msg.id)) continue;
+    } else {
       const user = users.getUser(c.userId);
       if (!user || (msg.id && msg.type !== 'java' && !users.canAccessServer(user, msg.id))) continue;
     }

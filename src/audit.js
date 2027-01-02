@@ -78,6 +78,7 @@ const ACTIONS = [
   on('POST', '/api/servers', 'server.create', ({ req }) => req.body?.name || req.body?.packName || req.body?.software?.type),
   on('DELETE', S, 'server.delete'),
   on('PATCH', S, 'server.settings', ({ before, server }) => changes(before, getServer(server.id) || before, SERVER_FIELDS, true)),
+  on('PUT', `${S}/discord`, 'server.discord', ({ before, server }) => changes(before.discord || {}, getServer(server.id)?.discord || {}, ['mode', 'webhook', 'events', 'bot'], false)),
   on('POST', `${S}/reinstall`, 'server.reinstall'),
   on('POST', `${S}/update`, 'server.update'),
   on('POST', `${S}/start`, 'server.start'),

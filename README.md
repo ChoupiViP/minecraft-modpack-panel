@@ -25,7 +25,7 @@ A lightweight, self-hosted web panel to create and manage **modded Minecraft ser
 - **Scheduled tasks**: nightly restart with in-game warnings (5 min and 1 min before), scheduled start/stop/backup/command, per day of the week.
 - **File manager**: browse the server folder, edit configs (`.toml`, `.json`, `.cfg`…) in the browser, upload, download and delete files.
 - **Crash reports**: when a server crashes, the panel shows the cause, the suspected mods and the missing dependencies, with a link to the full report.
-- **Discord notifications** (webhook): server online/stopped, crash with suspected mods, players joining/leaving, failed backups.
+- **Discord notifications** (webhook): server online/stopped, crash with suspected mods, players joining/leaving, failed backups. One shared setting, or a channel and choices for each server (the server's **Discord** tab).
 - **Discord bot** ([minecraft-modpack-panel-bot](https://github.com/ChoupiViP/minecraft-modpack-panel-bot)): live status message, `/start`, `/stop`, remote console and Minecraft ↔ Discord chat. The panel gives it a limited-access key and can open a free Cloudflare tunnel so the bot can be hosted elsewhere (e.g. Render).
 - **Accounts and permissions**: invite other managers with a link and choose, server by server, what each one can do.
 - **Security**: two-factor authentication, blocking after too many failed attempts, and an activity log (who did what, and from which address).
@@ -145,6 +145,7 @@ The companion bot [minecraft-modpack-panel-bot](https://github.com/ChoupiViP/min
   - Without a domain, the tunnel gets a temporary `trycloudflare.com` address that changes at each start (the bot is told automatically).
   - With your own domain (its DNS managed by Cloudflare, free): create a tunnel in **Cloudflare Zero Trust → Networks → Tunnels** with a public hostname such as `panel.example.com` pointing to `http://localhost:8080`, then paste the tunnel token and the address in the panel. The address never changes.
 - The panel sends its current address to the bot every 5 minutes, which also keeps a free Render service awake. The bot's settings (channels, roles, chat) are stored by the panel in `data/bot.json`.
+- **Server by server**: in a server's **Discord** tab, untick “The Discord bot sees and controls this server” to hide it from the bot (status, commands and chat).
 
 See the bot's README for the full setup.
 

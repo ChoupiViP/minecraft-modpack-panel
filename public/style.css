@@ -73,7 +73,7 @@ label.check { display: flex; gap: 8px; align-items: center; margin-bottom: 12px;
 
 /* Header serveur */
 .server-head { display: flex; align-items: flex-start; gap: 16px; margin-bottom: 18px; flex-wrap: wrap; }
-.tabs { display: flex; gap: 2px; border-bottom: 1px solid var(--border); margin: 18px 0 16px; }
+.tabs { display: flex; flex-wrap: wrap; gap: 2px; border-bottom: 1px solid var(--border); margin: 18px 0 16px; }
 .tab { padding: 9px 16px; cursor: pointer; border: none; background: none; color: var(--muted); font: inherit; border-bottom: 2px solid transparent; }
 .tab.active { color: var(--text); border-bottom-color: var(--accent); }
 
@@ -193,7 +193,7 @@ label.btn.disabled { opacity: .45; cursor: not-allowed; }
 
 @media (max-width: 760px) {
   .charts, .players-grid { grid-template-columns: 1fr; }
-  .tabs { overflow-x: auto; }
+  .tabs { flex-wrap: nowrap; overflow-x: auto; }
   .tab { white-space: nowrap; }
   body { flex-direction: column; height: auto; overflow-x: hidden; }
   .sidebar { width: auto; display: grid; grid-template-columns: 1fr auto; gap: 8px; padding: 12px 16px; border-right: none; border-bottom: 1px solid var(--border); }
