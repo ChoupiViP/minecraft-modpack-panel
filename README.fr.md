@@ -135,6 +135,7 @@ Le bot [minecraft-modpack-panel-bot](https://github.com/ChoupiViP/minecraft-modp
   - Sans domaine, le tunnel reçoit une adresse temporaire `trycloudflare.com` qui change à chaque démarrage (le bot est prévenu automatiquement).
   - Avec ton propre domaine (DNS géré par Cloudflare, gratuit) : crée un tunnel dans **Cloudflare Zero Trust → Networks → Tunnels** avec un nom d'hôte public comme `panel.exemple.fr` vers `http://localhost:8080`, puis colle le token du tunnel et l'adresse dans le panel. L'adresse ne change plus jamais.
 - Le panel envoie son adresse actuelle au bot toutes les 5 minutes, ce qui garde aussi éveillé un service Render gratuit. Les réglages du bot (salons, rôles, chat) sont enregistrés par le panel dans `data/bot.json`.
+- **Plusieurs Discord** : avec **Configurer le bot**, choisis pour chaque serveur Discord quels serveurs Minecraft y sont gérés, avec ses propres rôles et salons.
 - **Serveur par serveur** : dans l'onglet **Discord** d'un serveur, décoche « Le bot Discord voit et contrôle ce serveur » pour le cacher au bot (statut, commandes et chat).
 
 L'installation complète est décrite dans le README du bot.

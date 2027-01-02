@@ -95,7 +95,8 @@ after(() => child?.kill('SIGKILL'));
 
 test('serveur caché au bot : liste, commandes, console en direct et salon de chat', async () => {
   const ids = async () => (await bot('GET', '/api/servers')).data.map((s) => s.id);
-  await owner('PUT', '/api/bot-config', { chatChannels: { a: CH1, b: CH2 } });
+  const G = '333333333333333333';
+  await owner('PUT', '/api/bot-config', { guilds: { [G]: { servers: ['a', 'b'], chatChannels: { a: CH1, b: CH2 } } } });
   assert.deepEqual(await ids(), ['a', 'b'], 'visibles par défaut, comme avant');
 
   const open = async () => {
@@ -122,9 +123,10 @@ test('serveur caché au bot : liste, commandes, console en direct et salon de ch
   ws.terminate();
 
   // Enregistrer depuis la page du bot n'efface pas le salon du serveur caché
-  assert.deepEqual((await bot('GET', '/api/bot-config')).data.chatChannels, { a: CH1 });
-  assert.deepEqual((await bot('PUT', '/api/bot-config', { chatChannels: { a: CH2 } })).data.chatChannels, { a: CH2 });
-  assert.deepEqual((await owner('GET', '/api/bot-config')).data.chatChannels, { a: CH2, b: CH2 });
+  const seen = (r) => [r.data.guilds[G].servers, r.data.guilds[G].chatChannels];
+  assert.deepEqual(seen(await bot('GET', '/api/bot-config')), [['a'], { a: CH1 }]);
+  assert.deepEqual(seen(await bot('PUT', '/api/bot-config', { guilds: { [G]: { servers: ['a'], chatChannels: { a: CH2 } } } })), [['a'], { a: CH2 }]);
+  assert.deepEqual(seen(await owner('GET', '/api/bot-config')), [['a', 'b'], { a: CH2, b: CH2 }]);
   assert.equal((await owner('GET', '/api/servers')).data.length, 2);
 });
 

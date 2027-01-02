@@ -6,6 +6,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/) and the p
 ## [Unreleased]
 
 ### Added
+- **Several Discord servers for the bot**: the bot's settings (Minecraft servers, roles, status and chat channels) are now stored for each Discord server, so each one only manages the Minecraft servers chosen for it. Existing settings are converted, and a bot that is not updated yet keeps working with its Discord server.
 - **Discord settings for each server** (the server's Discord tab): use the panel's notifications, its own webhook and events, or none, and choose whether the Discord bot sees the server. A hidden server disappears from the bot's status message, commands and chat; its chat channel is kept for when it is shown again. Existing servers keep working as before.
 - **Two-factor authentication** (Users / My account): codes from an authenticator app, with a QR code and 8 single-use recovery codes. The owner can reset it for a manager; an owner who lost everything gets a rescue code written to a file on the PC running the panel.
 - **Activity log** (owner only): who did what, when and from which address, including failed sign-ins and refused actions, with filters. Passwords, keys and invitation links are never written to it.
