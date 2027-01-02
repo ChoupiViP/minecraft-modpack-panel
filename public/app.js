@@ -6,7 +6,7 @@ const main = $('#main');
 
 const state = {
   servers: new Map(),
-  view: null, // { name: 'server'|'new'|'settings'|'users'|'home', id?, tab? }
+  view: null, // { name: 'server'|'new'|'settings'|'users'|'audit'|'home', id?, tab? }
   me: null, // compte connecté
 };
 
@@ -89,7 +89,7 @@ function navigate(view) {
 function viewFromHash() {
   const [, name, id, tab] = location.hash.split('/');
   if (name === 'server' && id) return { name, id, tab: tab || 'console' };
-  if (['new', 'settings', 'users'].includes(name)) return { name };
+  if (['new', 'settings', 'users', 'audit'].includes(name)) return { name };
   return { name: 'home' };
 }
 
@@ -107,6 +107,7 @@ function renderChrome() {
   renderUpdateBadge();
   $('#sidebar-user').innerHTML = state.me
     ? `<button class="btn ghost" data-nav="users" title="${esc(isOwner() ? t('nav.users') : t('nav.account'))}">${isOwner() ? '👥' : '👤'} ${esc(state.me.username)}</button>
+       ${isOwner() ? `<button class="btn ghost" data-nav="audit" title="${esc(t('audit.title'))}" aria-label="${esc(t('audit.title'))}">📜</button>` : ''}
        <button class="btn ghost" id="logout" title="${esc(t('auth.logout'))}">⏻</button>`
     : '';
   $('#logout')?.addEventListener('click', logout);
@@ -146,6 +147,7 @@ function render() {
   if (v.name === 'settings' && can('panel')) return renderSettings();
   if (v.name === 'new' && can('create')) return renderNew();
   if (v.name === 'users') return renderUsers();
+  if (v.name === 'audit' && isOwner()) return renderAudit();
   if (v.name === 'server' && state.servers.has(v.id)) return renderServer();
   main.innerHTML = `
     <h1>${t('home.title')}</h1>
@@ -2112,11 +2114,49 @@ async function renderAuth(mode) {
     e.preventDefault();
     const f = Object.fromEntries(new FormData(e.target));
     if (mode !== 'login' && f.password !== f.password2) return toast(t('auth.passwordMismatch'), true);
-    const path = { setup: '/auth/setup', login: '/auth/login', invite: '/auth/register' }[mode];
+    if (mode === 'login') return signIn(f);
+    const path = { setup: '/auth/setup', invite: '/auth/register' }[mode];
     const res = await act(() => api(path, { method: 'POST', body: { ...f, token } }));
     if (!res) return;
     if (mode === 'invite') history.replaceState(null, '', '#/');
     await enterPanel(res.user);
+  });
+}
+
+/** Connexion ; si le compte a la double authentification, demande ensuite le code. */
+async function signIn(credentials) {
+  try {
+    const res = await api('/auth/login', { method: 'POST', body: credentials });
+    await enterPanel(res.user);
+    if (res.method === 'rescue') toast(t('tfa.rescued'));
+    else if (res.method === 'recovery') toast(t('tfa.recoveryUsed', { n: res.recoveryLeft }));
+  } catch (e) {
+    if (e.code === 'totp_required') return renderCodeStep(credentials);
+    toast(e.message, true);
+    const input = $('#code-form input');
+    if (input) input.value = '';
+    input?.focus();
+  }
+}
+
+function renderCodeStep({ username, password }) {
+  $('.auth-box').innerHTML = `<div class="brand"><img src="logo.svg" alt="" width="26" height="26"> <span>Modpack Panel</span></div>
+    <h1>${t('tfa.codeTitle')}</h1><p class="muted">${t('tfa.codeHelp')}</p>
+    <form class="form" id="code-form">
+      <label class="field"><span>${t('tfa.code')}</span><input name="code" class="code-input" required autocomplete="one-time-code" autocapitalize="characters" maxlength="20" autofocus></label>
+      <div class="row"><button class="btn primary">${t('auth.loginSubmit')}</button><button type="button" class="btn" id="code-back">${t('users.cancel')}</button></div>
+    </form>
+    <details class="small" style="margin-top:20px"><summary>${t('tfa.lost')}</summary>
+      <p class="muted">${t('tfa.lostHelp')}</p><button type="button" class="btn sm" id="code-rescue">${t('tfa.rescue')}</button><div id="rescue-info"></div></details>`;
+  $('#code-form input').focus();
+  $('#code-form').addEventListener('submit', (e) => {
+    e.preventDefault();
+    signIn({ username, password, code: e.target.code.value });
+  });
+  $('#code-back').addEventListener('click', () => renderAuth('login'));
+  $('#code-rescue').addEventListener('click', async () => {
+    const res = await act(() => api('/auth/rescue', { method: 'POST', body: { username, password } }));
+    if (res) $('#rescue-info').innerHTML = `<div class="info-box">${t('tfa.rescueFile', { file: `<b class="mono" style="word-break:break-all">${esc(res.file)}</b>` })}</div>`;
   });
 }
 
@@ -2205,7 +2245,8 @@ async function renderUsers() {
       <label class="field"><span>${t('users.currentPassword')}</span><input name="current" type="password" required autocomplete="current-password"></label>
       <label class="field"><span>${t('users.newPassword')}</span><input name="password" type="password" required minlength="8" autocomplete="new-password"></label>
       <div class="row"><button class="btn primary">${t('users.changePassword')}</button><span class="spacer"></span><button type="button" class="btn" id="logout2">${t('auth.logout')}</button></div>
-    </form>`;
+    </form>
+    <h2>${t('tfa.title')}</h2><div class="card form" id="tfa-card"></div>`;
   if (!isOwner()) {
     main.innerHTML = `<h1>${t('nav.account')}</h1>${accountCard}`;
     return bindAccountCard();
@@ -2241,9 +2282,10 @@ async function renderUsers() {
               <div style="margin-top:8px"><b class="small">${t('users.rights')}</b>${presetButtons()}${permCheckboxes(u.permissions, 'ed')}
               <b class="small">${t('users.servers')}</b>${serverCheckboxes(u.servers, 'ed')}</div>
               <div class="row" style="margin-top:10px"><button class="btn primary" id="ed-save">${t('common.save')}</button><button class="btn" id="ed-cancel">${t('users.cancel')}</button></div></div>`
-          : `<div class="user-row row"><div style="flex:1;min-width:200px"><b>${esc(u.username)}</b>${accessSummary(u)}</div>
+          : `<div class="user-row row"><div style="flex:1;min-width:200px"><b>${esc(u.username)}</b> <span class="tag ${u.twoFactor ? 'on' : ''}">${u.twoFactor ? t('tfa.tagOn') : t('tfa.tagOff')}</span>${accessSummary(u)}</div>
               <button class="btn" data-edit="${esc(u.id)}">${t('users.edit')}</button>
               <button class="btn" data-reset="${esc(u.id)}">${t('users.resetPassword')}</button>
+              ${u.twoFactor ? `<button class="btn" data-tfa-reset="${esc(u.id)}" data-name="${esc(u.username)}">${t('tfa.reset')}</button>` : ''}
               <button class="btn danger" data-del="${esc(u.id)}" data-name="${esc(u.username)}">${t('common.delete')}</button></div>`,
       )
       .join('') || `<p class="muted small">${t('users.noMembers')}</p>`}</div>
@@ -2298,6 +2340,12 @@ async function renderUsers() {
       if (password) await act(() => api(`/users/${b.dataset.reset}/password`, { method: 'PUT', body: { password } }), t('users.passwordChanged'));
     }),
   );
+  main.querySelectorAll('[data-tfa-reset]').forEach((b) =>
+    b.addEventListener('click', async () => {
+      if (!confirm(t('tfa.resetConfirm', { name: b.dataset.name }))) return;
+      if (await act(() => api(`/users/${b.dataset.tfaReset}/2fa`, { method: 'DELETE' }), t('tfa.resetDone'))) renderUsers();
+    }),
+  );
   main.querySelectorAll('[data-del]').forEach((b) =>
     b.addEventListener('click', async () => {
       if (!confirm(t('users.deleteConfirm', { name: b.dataset.name }))) return;
@@ -2307,12 +2355,110 @@ async function renderUsers() {
 }
 
 function bindAccountCard() {
+  renderTwoFactor();
   $('#logout2').addEventListener('click', logout);
   $('#pw-form').addEventListener('submit', async (e) => {
     e.preventDefault();
     const body = Object.fromEntries(new FormData(e.target));
     if (await act(() => api('/auth/password', { method: 'PUT', body }), t('users.passwordChanged'))) e.target.reset();
   });
+}
+
+// --- Double authentification du compte connecté ---
+async function renderTwoFactor() {
+  const status = await api('/auth/2fa').catch((e) => ({ error: e.message }));
+  const card = $('#tfa-card');
+  if (!card) return;
+  if (status.error) return (card.innerHTML = `<p class="err" style="margin:0">${esc(status.error)}</p>`);
+  const password = `<label class="field"><span>${t('users.currentPassword')}</span><input name="password" type="password" required autocomplete="current-password"></label>`;
+  if (status.enabled) {
+    card.innerHTML = `<p style="margin-top:0">✔ ${t('tfa.on')} <span class="muted small">${t('tfa.recoveryLeft', { n: status.recoveryLeft })}</span></p>
+      <details><summary>${t('tfa.disable')}</summary><form id="tfa-off" style="margin-top:12px"><p class="muted small">${t('tfa.disableHelp')}</p>${password}
+        <label class="field"><span>${t('tfa.code')}</span><input name="code" class="code-input" required autocomplete="one-time-code" maxlength="20"></label>
+        <button class="btn danger">${t('tfa.disable')}</button></form></details>`;
+    $('#tfa-off').addEventListener('submit', async (e) => {
+      e.preventDefault();
+      const res = await act(() => api('/auth/2fa/disable', { method: 'POST', body: Object.fromEntries(new FormData(e.target)) }), t('tfa.disabled'));
+      if (res) renderTwoFactor();
+    });
+    return;
+  }
+  card.innerHTML = `<p class="muted small" style="margin-top:0">${t('tfa.help')}</p>
+    <form id="tfa-start">${password}<button class="btn primary">${t('tfa.enable')}</button></form>`;
+  $('#tfa-start').addEventListener('submit', async (e) => {
+    e.preventDefault();
+    const setup = await act(() => api('/auth/2fa/setup', { method: 'POST', body: Object.fromEntries(new FormData(e.target)) }));
+    if (setup) renderTwoFactorSetup(card, setup);
+  });
+}
+
+function renderTwoFactorSetup(card, { secret, qr }) {
+  card.innerHTML = `<p style="margin-top:0">${t('tfa.step1')}</p>
+    <div class="qr">${qr}</div>
+    <p class="small muted">${t('tfa.manual')} <span class="mono">${esc(secret.match(/.{1,4}/g).join(' '))}</span></p>
+    <form id="tfa-confirm"><label class="field"><span>${t('tfa.step2')}</span><input name="code" class="code-input" required inputmode="numeric" autocomplete="one-time-code" maxlength="7"></label>
+      <div class="row"><button class="btn primary">${t('tfa.confirm')}</button><button type="button" class="btn" id="tfa-cancel">${t('users.cancel')}</button></div></form>`;
+  $('#tfa-cancel').addEventListener('click', renderTwoFactor);
+  $('#tfa-confirm').addEventListener('submit', async (e) => {
+    e.preventDefault();
+    const res = await act(() => api('/auth/2fa/confirm', { method: 'POST', body: { code: e.target.code.value } }));
+    if (!res) return;
+    state.me = res.user;
+    const text = res.recoveryCodes.join('\n');
+    card.innerHTML = `<p style="margin-top:0">✔ <b>${t('tfa.on')}</b></p><div class="warn-box">${t('tfa.recoveryHelp')}</div>
+      <pre class="recovery-codes">${esc(text)}</pre>
+      <div class="row"><button class="btn" id="tfa-copy">${t('bot.copy')}</button><button class="btn" id="tfa-save">${t('tfa.download')}</button><span class="spacer"></span><button class="btn primary" id="tfa-done">${t('tfa.saved')}</button></div>`;
+    $('#tfa-copy').addEventListener('click', () => act(() => navigator.clipboard.writeText(text), t('tfa.copied')));
+    $('#tfa-save').addEventListener('click', () => {
+      const a = document.createElement('a');
+      a.href = URL.createObjectURL(new Blob([`Modpack Panel - ${state.me.username}\n\n${text}\n`], { type: 'text/plain' }));
+      a.download = 'modpack-panel-codes.txt';
+      a.click();
+      URL.revokeObjectURL(a.href);
+    });
+    $('#tfa-done').addEventListener('click', renderTwoFactor);
+  });
+}
+
+// ---------- Journal d'activité ----------
+const auditFilter = { user: '', server: '', failed: '' };
+
+async function renderAudit() {
+  main.innerHTML = `<h1>${t('audit.title')}</h1><p class="muted">${t('audit.help')}</p><div id="audit-filters" class="row"></div><div id="audit-list" class="audit-list"></div>
+    <button class="btn hidden" id="audit-more">${t('audit.more')}</button>`;
+  let last = 0;
+  const load = async () => {
+    const data = await act(() => api(`/audit?${new URLSearchParams({ ...auditFilter, before: last || '' })}`));
+    if (!data || !$('#audit-list')) return;
+    if (!last) {
+      const select = (key, label, items) => `<select data-audit="${key}" aria-label="${esc(label)}"><option value="">${label}</option>${items
+        .map((i) => `<option value="${esc(i.id)}" ${i.id === auditFilter[key] ? 'selected' : ''}>${esc(i.name)}</option>`)
+        .join('')}</select>`;
+      $('#audit-filters').innerHTML = `${select('user', t('audit.allUsers'), data.users)}${select('server', t('audit.allServers'), data.servers)}
+        <label class="check" style="margin:0"><input type="checkbox" data-audit="failed" ${auditFilter.failed ? 'checked' : ''}> ${t('audit.failedOnly')}</label>`;
+      $('#audit-filters').querySelectorAll('[data-audit]').forEach((el) =>
+        el.addEventListener('change', () => {
+          auditFilter[el.dataset.audit] = el.type === 'checkbox' ? (el.checked ? '1' : '') : el.value;
+          renderAudit();
+        }),
+      );
+      if (!data.entries.length) $('#audit-list').innerHTML = `<p class="muted">${t('audit.none')}</p>`;
+    }
+    $('#audit-list').insertAdjacentHTML('beforeend', data.entries.map(auditRow).join(''));
+    last = data.entries.at(-1)?.id || last;
+    $('#audit-more').classList.toggle('hidden', !data.more);
+  };
+  $('#audit-more').addEventListener('click', load);
+  await load();
+}
+
+function auditRow(e) {
+  const detail = [e.detail, e.perms && (e.perms.map(permLabel).join(', ') || t('users.viewOnly'))].filter(Boolean).join(' · ');
+  return `<div class="audit-row ${e.ok ? '' : 'failed'}">
+    <span class="muted small">${esc(fmtDate(e.at))}</span>
+    <span><b>${esc(e.user || t('audit.unknown'))}</b> <span class="muted small">${esc(e.ip)}</span></span>
+    <span class="audit-what">${esc(t('act.' + e.action))}${e.server ? ` · <b>${esc(e.server)}</b>` : ''}${e.ok || e.action.startsWith('auth.') ? '' : ` <span class="tag warn">${t('audit.refused')}</span>`}
+      ${detail ? `<span class="mono small muted">${esc(detail)}</span>` : ''}</span></div>`;
 }
 
 // ---------- Initialisation ----------

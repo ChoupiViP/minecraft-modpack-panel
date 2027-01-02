@@ -1,16 +1,21 @@
 // Comptes du panel : un propriétaire, et des gestionnaires invités avec des droits choisis par lui.
 // - mots de passe hachés avec scrypt ;
 // - session = cookie signé (HMAC), valable 30 jours, invalidé quand le mot de passe change ou que le compte est supprimé ;
+// - double authentification facultative (application de codes), avec codes de secours ;
 // - invitations : lien à usage unique, valable 7 jours, qui porte les droits du futur compte.
 import fs from 'node:fs';
 import path from 'node:path';
 import crypto from 'node:crypto';
 import { DATA_DIR } from './store.js';
 import { err } from './i18n.js';
+import * as totp from './totp.js';
+import { Limiter, ipKey } from './limiter.js';
 
 const USERS_FILE = path.join(DATA_DIR, 'users.json');
 export const SESSION_COOKIE = 'mcpanel_session';
+const DEVICE_COOKIE = 'mcpanel_device';
 const SESSION_DAYS = 30;
+const DEVICE_DAYS = 365;
 const INVITE_DAYS = 7;
 const USERNAME_RE = /^[\p{L}\p{N}_.-]{3,32}$/u;
 const MIN_PASSWORD = 8;
@@ -82,7 +87,7 @@ function validateCredentials(username, password) {
 export const hasAccounts = () => db.users.length > 0;
 export const listUsers = () => db.users.map(publicUser);
 export const getUser = (id) => db.users.find((u) => u.id === id);
-const findByName = (name) => db.users.find((u) => u.username.toLowerCase() === String(name).toLowerCase());
+export const findByName = (name) => db.users.find((u) => u.username.toLowerCase() === String(name).toLowerCase());
 
 export function publicUser(u) {
   return {
@@ -92,6 +97,7 @@ export function publicUser(u) {
     permissions: u.role === 'owner' ? PERMISSIONS : u.permissions,
     servers: u.role === 'owner' ? '*' : u.servers,
     createdAt: u.createdAt,
+    twoFactor: Boolean(u.totp),
   };
 }
 
@@ -167,6 +173,101 @@ export function changeOwnPassword(id, current, password) {
   const u = getUser(id);
   if (!u || !checkPassword(u, current)) throw err('password_wrong', {}, 400);
   return setPassword(id, password);
+}
+
+// ---------- Double authentification ----------
+const RECOVERY_CODES = 8;
+const SETUP_MS = 15 * 60_000;
+const RESCUE_MS = 15 * 60_000;
+export const RESCUE_FILE = path.join(DATA_DIR, '2fa-rescue-code.txt');
+const setups = new Map(); // id du compte -> { secret, until } : clé affichée, pas encore confirmée
+let rescue = null; // { userId, hash, until } : code écrit sur le PC du panel
+
+function requirePassword(id, password) {
+  const u = getUser(id);
+  if (!u || !checkPassword(u, password)) throw err('password_wrong', {}, 400);
+  return u;
+}
+
+export function twoFactorStatus(id) {
+  const u = getUser(id);
+  return { enabled: Boolean(u?.totp), recoveryLeft: u?.totp?.recovery.length || 0 };
+}
+
+/** Étape 1 : prépare une clé à scanner. Rien ne change tant qu'un code n'a pas prouvé que l'application marche. */
+export function startTwoFactor(id, password) {
+  const u = requirePassword(id, password);
+  if (u.totp) throw err('totp_already_on', {}, 409);
+  const secret = totp.newSecret();
+  setups.set(id, { secret, until: Date.now() + SETUP_MS });
+  return { secret, qr: totp.qrSvg(totp.otpauthUri(secret, u.username)) };
+}
+
+/** Étape 2 : active avec un premier code. Retourne les codes de secours (jamais réaffichés) et déconnecte les autres sessions. */
+export function confirmTwoFactor(id, code) {
+  const u = getUser(id);
+  const setup = setups.get(id);
+  if (!u || !setup || setup.until < Date.now()) throw err('totp_setup_expired', {}, 400);
+  const step = totp.verifyCode(setup.secret, code);
+  if (step === null) throw err('totp_wrong', {}, 400);
+  const codes = Array.from({ length: RECOVERY_CODES }, totp.newRecoveryCode);
+  u.totp = { secret: setup.secret, lastStep: step, recovery: codes.map(totp.hashRecoveryCode) };
+  u.sessionVersion = (u.sessionVersion || 1) + 1;
+  setups.delete(id);
+  save();
+  return codes;
+}
+
+function clearRescue() {
+  rescue = null;
+  fs.rmSync(RESCUE_FILE, { force: true });
+}
+
+/** Vérifie le second facteur. Retourne 'app', 'recovery' ou 'rescue' (le code ne resservira pas), ou null. */
+export function useSecondFactor(u, code) {
+  const step = totp.verifyCode(u.totp.secret, code, { lastStep: u.totp.lastStep });
+  if (step !== null) {
+    u.totp.lastStep = step;
+    save();
+    return 'app';
+  }
+  if (!totp.looksLikeRecoveryCode(code)) return null;
+  const hash = totp.hashRecoveryCode(code);
+  if (rescue && rescue.userId === u.id && rescue.until > Date.now() && rescue.hash === hash) {
+    clearRescue();
+    removeTwoFactor(u.id); // téléphone et codes perdus : à réactiver avec le nouveau téléphone
+    return 'rescue';
+  }
+  if (!u.totp.recovery.includes(hash)) return null;
+  u.totp.recovery = u.totp.recovery.filter((h) => h !== hash);
+  save();
+  return 'recovery';
+}
+
+export function disableTwoFactor(id, password, code) {
+  const u = requirePassword(id, password);
+  if (!u.totp) return;
+  if (!useSecondFactor(u, code)) throw err('totp_wrong', {}, 400);
+  removeTwoFactor(id);
+}
+
+/** Retire la double authentification sans code (propriétaire, pour un gestionnaire qui a perdu son téléphone). */
+export function removeTwoFactor(id) {
+  const u = getUser(id);
+  if (!u) throw err('user_not_found', {}, 404);
+  delete u.totp;
+  save();
+}
+
+/** Propriétaire sans téléphone ni codes : un code à usage unique est écrit dans un fichier, lisible seulement sur le PC du panel. Retourne false si le code précédent sert encore. */
+export function startRescue(u) {
+  if (u.role !== 'owner' || !u.totp) throw err('rescue_owner_only', {}, 403);
+  if (rescue && rescue.userId === u.id && rescue.until > Date.now() && fs.existsSync(RESCUE_FILE)) return false;
+  const code = totp.newRecoveryCode();
+  fs.writeFileSync(RESCUE_FILE, `${code}\n`, { mode: 0o600 });
+  rescue = { userId: u.id, hash: totp.hashRecoveryCode(code), until: Date.now() + RESCUE_MS };
+  setTimeout(() => rescue && rescue.until <= Date.now() && clearRescue(), RESCUE_MS + 1000).unref();
+  return true;
 }
 
 /** Un serveur créé par un gestionnaire limité à certains serveurs lui est ajouté. */
@@ -283,7 +384,12 @@ export function parseCookies(header) {
   const out = {};
   for (const part of String(header || '').split(';')) {
     const i = part.indexOf('=');
-    if (i > 0) out[part.slice(0, i).trim()] = decodeURIComponent(part.slice(i + 1).trim());
+    if (i <= 0) continue;
+    try {
+      out[part.slice(0, i).trim()] = decodeURIComponent(part.slice(i + 1).trim());
+    } catch {
+      /* cookie mal formé : ignoré */
+    }
   }
   return out;
 }
@@ -292,6 +398,25 @@ export function sessionCookie(token, secure) {
   const attrs = [`${SESSION_COOKIE}=${token}`, 'Path=/', 'HttpOnly', 'SameSite=Strict', `Max-Age=${token ? SESSION_DAYS * 86400 : 0}`];
   if (secure) attrs.push('Secure');
   return attrs.join('; ');
+}
+
+// Appareil déjà connecté à ce compte : il n'est pas concerné par le blocage du compte, pour que quelqu'un
+// qui essaie des mots de passe au hasard ne puisse pas empêcher le vrai titulaire de se connecter.
+const deviceSignature = (user) => sign(`device:${user.id}:${user.hash}`);
+
+export function deviceCookie(user, secure) {
+  const attrs = [`${DEVICE_COOKIE}=${user.id}.${deviceSignature(user)}`, 'Path=/api/auth', 'HttpOnly', 'SameSite=Strict', `Max-Age=${DEVICE_DAYS * 86400}`];
+  if (secure) attrs.push('Secure');
+  return attrs.join('; ');
+}
+
+export function isKnownDevice(cookies, username) {
+  const user = findByName(String(username || '').trim());
+  const [id, sig] = String(cookies[DEVICE_COOKIE] || '').split('.');
+  if (!user || id !== user.id || !sig) return false;
+  const a = Buffer.from(sig);
+  const b = Buffer.from(deviceSignature(user));
+  return a.length === b.length && crypto.timingSafeEqual(a, b);
 }
 
 // ---------- Invitations ----------
@@ -339,19 +464,30 @@ export function acceptInvite(token, username, password) {
 }
 
 // ---------- Limite des tentatives de connexion ----------
-const attempts = new Map(); // ip -> { count, until }
-const MAX_ATTEMPTS = 10;
-const LOCK_MS = 15 * 60_000;
+const byIp = new Limiter(10, 15 * 60_000);
+const byAccount = new Limiter(20, 15 * 60_000); // essais répartis sur plusieurs adresses
+const byCode = new Limiter(10, 60 * 60_000); // mot de passe trouvé, codes essayés au hasard
+// Même règle pour un nom inconnu, pour ne pas révéler quels comptes existent
+const accountKey = (username) => String(username || '').trim().toLowerCase().slice(0, 64);
 
-export function loginBlocked(ip) {
-  const a = attempts.get(ip);
-  return Boolean(a && a.count >= MAX_ATTEMPTS && a.until > Date.now());
+/** Temps de blocage restant en ms (0 = pas bloqué). Sans `username` : seulement le blocage de l'adresse. */
+export function loginBlocked(ip, username, { knownDevice = false } = {}) {
+  const forIp = byIp.blockedFor(ipKey(ip));
+  if (username === undefined || knownDevice) return forIp;
+  const key = accountKey(username);
+  return Math.max(forIp, byAccount.blockedFor(key), byCode.blockedFor(key));
 }
-export function loginFailed(ip) {
-  const a = attempts.get(ip);
-  const fresh = !a || a.until < Date.now();
-  attempts.set(ip, { count: fresh ? 1 : a.count + 1, until: Date.now() + LOCK_MS });
+
+/** Note un échec. Retourne true s'il déclenche un blocage. */
+export function loginFailed(ip, username, { code = false } = {}) {
+  const ipLocked = byIp.fail(ipKey(ip));
+  if (username === undefined) return ipLocked;
+  return (code ? byCode : byAccount).fail(accountKey(username)) || ipLocked;
 }
-export function loginSucceeded(ip) {
-  attempts.delete(ip);
+
+export function loginSucceeded(ip, username) {
+  byIp.clear(ipKey(ip));
+  if (username === undefined) return;
+  byAccount.clear(accountKey(username));
+  byCode.clear(accountKey(username));
 }

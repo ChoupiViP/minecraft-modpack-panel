@@ -101,7 +101,7 @@ test('suppression d’un compte : sa session ne marche plus', () => {
 test('trop de mauvais mots de passe : connexion bloquée', () => {
   const ip = '203.0.113.7';
   for (let i = 0; i < 10; i++) users.loginFailed(ip);
-  assert.equal(users.loginBlocked(ip), true);
+  assert.ok(users.loginBlocked(ip) > 0);
   users.loginSucceeded(ip);
-  assert.equal(users.loginBlocked(ip), false);
+  assert.equal(users.loginBlocked(ip), 0);
 });

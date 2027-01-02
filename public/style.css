@@ -222,3 +222,16 @@ body.auth .sidebar { display: none; }
 .user-list { display: flex; flex-direction: column; gap: 10px; }
 .user-row { background: var(--panel); border: 1px solid var(--border); border-radius: var(--radius); padding: 12px 14px; }
 .invite-link { width: 100%; font-family: ui-monospace, Consolas, monospace; font-size: 12px; }
+
+/* Double authentification */
+.qr svg { display: block; width: 200px; height: 200px; border-radius: 6px; }
+.code-input { font-family: ui-monospace, Consolas, monospace; font-size: 18px; letter-spacing: 2px; max-width: 240px; }
+.recovery-codes { columns: 2; max-width: 300px; margin: 0 0 14px; font: 15px/1.9 ui-monospace, Consolas, monospace; }
+
+/* Journal d'activité */
+.audit-list { margin: 16px 0; }
+.audit-row { display: grid; grid-template-columns: 150px 220px 1fr; gap: 4px 14px; padding: 9px 4px; border-bottom: 1px solid var(--border); align-items: baseline; }
+.audit-row > * { min-width: 0; overflow-wrap: anywhere; }
+.audit-row.failed .audit-what { color: #ff8a80; }
+.audit-what .mono { display: block; }
+@media (max-width: 760px) { .audit-row { grid-template-columns: 1fr; } }
