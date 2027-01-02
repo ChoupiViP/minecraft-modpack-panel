@@ -1,6 +1,7 @@
 import './setup.js';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
+import fs from 'node:fs';
 import { messages as backend } from '../src/i18n.js';
 import { messages as frontend } from '../public/i18n.js';
 
@@ -37,5 +38,15 @@ for (const [label, dict] of [
         assert.ok(String(value).trim(), `traduction vide : ${lang}.${key}`);
       }
     }
+  });
+}
+
+// Une clé en double remplace silencieusement la première (par exemple après la fusion de deux branches)
+for (const file of ['../src/i18n.js', '../public/i18n.js']) {
+  test(`${file} : aucune clé en double`, () => {
+    const count = {};
+    for (const [, key] of fs.readFileSync(new URL(file, import.meta.url), 'utf8').matchAll(/^    '?([\w.-]+)'?: /gm)) count[key] = (count[key] || 0) + 1;
+    assert.ok(Object.keys(count).length > 50);
+    assert.deepEqual(Object.keys(count).filter((k) => count[k] !== 2), []); // une fois en français, une fois en anglais
   });
 }
