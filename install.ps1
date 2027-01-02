@@ -154,7 +154,7 @@ Info (T "« $AppName » ajouté au Bureau et au menu Démarrer." "`"$AppName`" a
 # ---------- Fin ----------
 Write-Host "`n  $(T 'Installation terminée !' 'Setup complete!')" -ForegroundColor Green
 Info (T "Double-clique sur « $AppName » : la page s'ouvre dans ton navigateur et te demande de créer le compte propriétaire." "Double-click `"$AppName`": the page opens in your browser and asks you to create the owner account.")
-Info (T 'Pour mettre à jour plus tard, relance simplement cette installation.' 'To update later, just run this setup again.')
+Info (T 'Pour mettre à jour plus tard : Paramètres > Mise à jour du panel.' 'To update later: Settings > Panel update.')
 if (Ask (T 'Lancer le panel maintenant ?' 'Start the panel now?') $true) {
   Start-Process -FilePath $launcher -WorkingDirectory $Dir -WindowStyle Minimized
 }

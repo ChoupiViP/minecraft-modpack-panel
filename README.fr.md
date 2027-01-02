@@ -25,6 +25,7 @@ Un panel web léger, auto-hébergé, pour créer et gérer des **serveurs Minecr
 - **Bot Discord** ([minecraft-modpack-panel-bot](https://github.com/ChoupiViP/minecraft-modpack-panel-bot)) : message de statut en direct, `/start`, `/stop`, console à distance et chat Minecraft ↔ Discord. Le panel lui donne une clé à accès limité et peut ouvrir un tunnel Cloudflare gratuit pour que le bot soit hébergé ailleurs (Render…).
 - **Comptes et droits** : invite d'autres gestionnaires avec un lien et choisis, serveur par serveur, ce que chacun peut faire.
 - **Installation facile sur Windows** : une ligne PowerShell (ou un double-clic) installe Node.js, le panel et un raccourci sur le Bureau.
+- **Mise à jour du panel en un clic** depuis ses paramètres, avec retour automatique à l'ancienne version en cas de problème.
 - **Démarrage avec Windows** : le panel peut se lancer tout seul à l'ouverture de session (sans fenêtre), et chaque serveur peut démarrer automatiquement avec le panel.
 - **Plusieurs serveurs** en parallèle, chacun sur son port.
 - **Sauvegardes** manuelles ou planifiées. La sauvegarde du monde est mise en pause (`save-off` / `save-all`) pendant la copie. Les anciennes sauvegardes sont supprimées par rotation, et chaque sauvegarde peut être téléchargée ou restaurée.
@@ -49,7 +50,14 @@ Le script installe Node.js si besoin (via winget, sinon l'installeur officiel), 
 
 Tu as déjà téléchargé le dossier (ZIP ou `git clone`) ? Double-clique sur **`install-windows.cmd`** : même chose, sur place.
 
-Ensuite, double-clique sur le raccourci : la page s'ouvre dans ton navigateur. Pour **mettre à jour**, relance simplement l'installation (tes serveurs, sauvegardes et comptes dans `data/` ne sont pas touchés).
+Ensuite, double-clique sur le raccourci : la page s'ouvre dans ton navigateur. Pour **mettre à jour**, voir [Mise à jour](#mise-à-jour).
+
+## Mise à jour
+
+Quand une nouvelle version sort, le propriétaire voit **⬆ Mise à jour disponible** dans la barre latérale. **Paramètres → Mise à jour du panel → Mettre à jour** s'occupe du reste : la nouvelle version est téléchargée et essayée pendant que tes serveurs tournent, puis les serveurs sont arrêtés proprement, le panel redémarre et les serveurs qui étaient allumés sont relancés. Les serveurs, sauvegardes et comptes dans `data/` sont conservés. Si la nouvelle version ne démarre pas, la précédente est remise en place.
+
+- Une version installée avant l'arrivée de cette fonction doit être mise à jour une dernière fois en relançant l'installation.
+- Installation avec `git clone` : lance `git pull`, puis `npm ci`, et redémarre le panel.
 
 ## Démarrage (Linux, macOS ou installation manuelle)
 

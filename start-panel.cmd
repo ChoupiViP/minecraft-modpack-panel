@@ -17,5 +17,5 @@ set "PANEL_OPEN_BROWSER=1"
 echo Le panel tourne dans cette fenetre : la fermer arrete le panel et les serveurs.
 echo The panel runs in this window: closing it stops the panel and the servers.
 echo.
-node src\server.js
-if errorlevel 1 pause
+rem Une seule ligne : ce fichier peut etre remplace par une mise a jour pendant que le panel tourne.
+(node src\server.js || pause) & exit /b

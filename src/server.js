@@ -1,4 +1,5 @@
 // Point d'entrée : API REST + WebSocket (console en direct) + interface web.
+import { RESTART_CODE } from './launcher.js'; // en premier : voir launcher.js
 import http from 'node:http';
 import fs from 'node:fs';
 import fsp from 'node:fs/promises';
@@ -22,6 +23,7 @@ import { listCrashes, latestCrash } from './crashes.js';
 import { autostartStatus, enableAutostart, disableAutostart } from './autostart.js';
 import { startNotifications, sendTest, WEBHOOK_RE, EVENT_TYPES, DEFAULT_EVENTS } from './notify.js';
 import * as botlink from './botlink.js';
+import * as update from './update.js';
 import * as users from './users.js';
 import { openBrowser } from './util.js';
 
@@ -251,6 +253,38 @@ app.post('/api/notify/test', wrap(async (req, res) => {
 app.post('/api/autostart', wrap(async (req, res) => {
   res.json(req.body?.enabled ? await enableAutostart() : await disableAutostart());
 }));
+
+// ---------- Mise à jour du panel (propriétaire seulement) ----------
+app.get('/api/update', wrap(async (req, res) => {
+  await update.checkForUpdate({ force: req.query.fresh === '1' });
+  res.json(update.updateStatus());
+}));
+app.post('/api/update', wrap(async (req, res) => {
+  await update.startUpdate({ assertIdle, stopEverything, restart: () => process.exit(RESTART_CODE) });
+  res.status(202).json(update.updateStatus());
+}));
+
+/** Une installation, une restauration, une sauvegarde ou un téléchargement de Java ne doit pas être interrompu. */
+function assertIdle() {
+  const busy = pm.allInstances().some((i) => i.status === 'installing' || i.status === 'restoring' || i.backupInProgress);
+  if (busy || javaJobs().length) throw err('update_busy', {}, 409);
+}
+
+/** Arrête les serveurs (en notant ceux à relancer après), puis le tunnel et l'interface web. */
+async function stopEverything() {
+  pm.blockStarts();
+  const running = pm.allInstances().filter((i) => i.proc);
+  update.saveResume(running.filter((i) => !i.stopRequested).map((i) => i.id));
+  const withPlayers = running.filter((i) => i.status === 'running' && i.players.size);
+  for (const i of withPlayers) pm.sendCommand(i.id, `say ${t('update_warn_players')}`);
+  if (withPlayers.length) await new Promise((r) => setTimeout(r, 10_000));
+  await pm.stopAll(120_000);
+  botlink.stopBotLink();
+  stopStats();
+  for (const c of wss.clients) c.terminate();
+  httpServer.close();
+  httpServer.closeAllConnections();
+}
 
 // ---------- Bot Discord ----------
 app.get('/api/bot', (req, res) => {
@@ -592,10 +626,11 @@ for (const s of store.listServers()) {
 backups.startScheduler();
 startNotifications();
 
-// Serveurs à démarrer automatiquement avec le panel (espacés de 5 s pour ne pas tout charger d'un coup)
+// Serveurs à démarrer automatiquement avec le panel, et ceux qui tournaient avant une mise à jour (espacés de 5 s pour ne pas tout charger d'un coup)
+const resume = update.readResume();
 store
   .listServers()
-  .filter((s) => s.autoStart && s.installed)
+  .filter((s) => (s.autoStart || resume.has(s.id)) && s.installed)
   .forEach((s, i) =>
     setTimeout(() => {
       try {
@@ -619,12 +654,15 @@ httpServer.listen(PORT, HOST, () => {
   console.log(t('panel_ready', { url: `http://${HOST === '0.0.0.0' ? 'localhost' : HOST}:${PORT}` }));
   if (!users.hasAccounts()) console.log(t('setup_hint', { url: `http://localhost:${PORT}` }));
   if (HOST !== '127.0.0.1' && !users.hasAccounts() && !SETUP_CODE) console.warn(t('panel_exposed'));
+  update.clearResume();
+  process.send?.({ type: 'ready' }); // launcher.js : cette version démarre bien
   if (process.env.PANEL_OPEN_BROWSER === '1') openBrowser(`http://localhost:${PORT}`);
 });
 
 let shuttingDown = false;
-async function shutdown() {
-  if (shuttingDown) return process.exit(1);
+async function shutdown(signal) {
+  // Deuxième Ctrl+C : arrêt forcé. Les autres signaux peuvent arriver en double (launcher.js + systemd).
+  if (shuttingDown) return signal === 'SIGINT' ? process.exit(1) : undefined;
   shuttingDown = true;
   console.log(t('shutting_down'));
   botlink.stopBotLink();
@@ -636,3 +674,5 @@ process.on('SIGINT', shutdown);
 process.on('SIGTERM', shutdown);
 // Fenêtre de console fermée (Windows) : arrêt propre des serveurs pendant le court délai accordé
 process.on('SIGHUP', shutdown);
+// Processus parent (launcher.js) disparu
+process.on('disconnect', shutdown);
