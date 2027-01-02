@@ -11,13 +11,14 @@ A lightweight, self-hosted web panel to create and manage **modded Minecraft ser
 ## Features
 
 - **One-click modpack install** from CurseForge. The panel uses the official *server pack* when there is one. Otherwise it rebuilds the server from the client pack (overrides, mods, loader).
+- **Servers without a modpack**: **Vanilla**, **Paper** (plugins) or **Fabric** (your own mods), created from the panel in a few clicks. No CurseForge key needed.
 - **Mod loaders**: Forge, NeoForge and Fabric, installed automatically.
-- **Automatic Java**: the right version (8, 17 or 21) is downloaded from Adoptium (Eclipse Temurin) and its checksum is verified.
+- **Automatic Java**: the right version (8, 17, 21 or 25) is downloaded from Adoptium (Eclipse Temurin) and its checksum is verified.
 - **Live console** over WebSocket, with command history (↑/↓).
 - **Controls**: start, graceful stop, restart and kill. The server restarts automatically after a crash.
 - **Players**: online list, op/deop, kick, ban/unban, whitelist, game mode and returning players.
 - **Performance**: live CPU, game core load (main thread), RAM and TPS with one-hour charts and lag warnings. TPS is read with `forge tps`, `neoforge tps` or `tick query` (1.20.3+), without cluttering the console.
-- **Mods**: list installed mods with their real name and version, enable/disable one in a click (handy when a mod crashes the server), add `.jar` files by drag and drop, and spot *client-only* mods.
+- **Mods**: list installed mods with their real name and version, enable/disable one in a click (handy when a mod crashes the server), add `.jar` files by drag and drop, and spot *client-only* mods. On Paper, the same tab manages **plugins**.
 - **One-click modpack update**: full backup first (world, mods, configs), old mods removed, your own mods and modified configs kept, and a button to go back to the previous version.
 - **Scheduled tasks**: nightly restart with in-game warnings (5 min and 1 min before), scheduled start/stop/backup/command, per day of the week.
 - **File manager**: browse the server folder, edit configs (`.toml`, `.json`, `.cfg`…) in the browser, upload, download and delete files.
@@ -46,7 +47,7 @@ A lightweight, self-hosted web panel to create and manage **modded Minecraft ser
 ## Requirements
 
 - [Node.js](https://nodejs.org/) 20 or newer (installed automatically by the Windows installer)
-- A free **CurseForge API key**: <https://console.curseforge.com/> → *API Keys*
+- A free **CurseForge API key**, for modpacks only: <https://console.curseforge.com/> → *API Keys*
 - Windows, Linux or macOS. Java is downloaded automatically if needed.
 
 ## Windows install (easiest)
@@ -82,8 +83,8 @@ npm start
 Then open <http://localhost:8080>:
 
 1. **First launch**: create the **owner** account (username + password).
-2. **Settings**: paste your CurseForge API key.
-3. **New server**: search for a modpack, pick a version, accept the EULA and click **Create and install**.
+2. For modpacks, **Settings**: paste your CurseForge API key.
+3. **New server**: search for a modpack, or choose Vanilla, Paper or Fabric, pick a version, accept the EULA and click **Create and install**.
 4. When the installation is finished, click **Start**.
 
 ## Several managers
@@ -177,6 +178,8 @@ The panel installs the required version into `data/java/` when it installs a mod
 
 - Some mod authors don't allow downloads through the CurseForge API. The ones the server needs are listed with a link so you can download them manually (resource packs and client-only mods, according to CurseForge and Modrinth, are left out).
 - When a server is built from a client pack, the panel disables the *client-only* mods it recognizes through CurseForge and Modrinth. If one it missed crashes the server, disable it in the **Mods** tab.
+- Vanilla is offered from Minecraft 1.12, and Paper before 1.18.1 only in the last version of each branch (1.16.5, 1.12.2, 1.8.8…): the others are exposed to the Log4Shell flaw (CVE-2021-44228). The panel protects Vanilla 1.12 to 1.18 when it starts them.
+- Backups contain the world (all dimensions), not the data plugins keep in `plugins/`.
 - Packs that rely on *ServerStarter* or unusual install scripts may need manual steps.
 - TPS can't be measured automatically on Fabric before 1.20.3, because there is no built-in command.
 
@@ -188,6 +191,7 @@ src/update.js           panel update (check, download, trial run)
 src/swap.js             file replacement and rollback for updates
 src/server.js           REST API + WebSocket + static files
 src/installer.js        modpack + loader installation, launch detection
+src/software.js         servers without a modpack (Vanilla, Paper, Fabric)
 src/updater.js          modpack update (compare, swap, recover)
 src/pack-files.js       original content of each installed modpack
 src/process-manager.js  Java processes, console, status, players, auto-restart

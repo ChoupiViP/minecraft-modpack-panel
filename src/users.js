@@ -219,6 +219,7 @@ const ROUTES = [
   ['POST', /^\/api\/java\/install$/, 'panel'],
   ['GET', /^\/api\/system$/, 'view'],
   ['GET', /^\/api\/curseforge\//, ['create', 'config']],
+  ['GET', /^\/api\/software\//, 'create'],
   ['GET', /^\/api\/servers$/, 'view'],
   ['POST', /^\/api\/servers$/, 'create'],
   ['GET', new RegExp(`^${S}$`), 'view'],

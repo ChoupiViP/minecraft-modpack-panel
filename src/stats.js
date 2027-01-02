@@ -5,7 +5,7 @@ import { spawn, execFile } from 'node:child_process';
 import { EventEmitter } from 'node:events';
 import { allInstances, querySilently } from './process-manager.js';
 import { getServer } from './store.js';
-import { lineSplitter } from './util.js';
+import { lineSplitter, mcAtLeast } from './util.js';
 
 export const statsEvents = new EventEmitter();
 const SAMPLE_MS = 5_000;
@@ -105,20 +105,10 @@ function sampleUnix() {
 
 // ---------- TPS ----------
 const SILENT_RE =
-  /Mean tick time|Mean TPS|\bTPS \(|ms\/tick|The game is (running normally|frozen|sprinting)|Target tick rate|Average time per tick|Percentiles|Unknown or incomplete command|Incorrect argument for command|<--\[HERE\]/i;
+  /TPS from last |Mean tick time|Mean TPS|\bTPS \(|ms\/tick|The game is (running normally|frozen|sprinting)|Target tick rate|Average time per tick|Percentiles|Unknown or incomplete command|Incorrect argument for command|<--\[HERE\]/i;
 
 // Dernière ligne de chaque format de réponse (fin de la capture)
-const END_RE = /Overall|Percentiles|Unknown or incomplete command|Incorrect argument for command|<--\[HERE\]/i;
-
-function mcAtLeast(mc, target) {
-  if (!mc) return false;
-  const a = mc.split('.').map(Number);
-  const b = target.split('.').map(Number);
-  for (let i = 0; i < 3; i++) {
-    if ((a[i] || 0) !== (b[i] || 0)) return (a[i] || 0) > (b[i] || 0);
-  }
-  return true;
-}
+const END_RE = /TPS from last |Overall|Percentiles|Unknown or incomplete command|Incorrect argument for command|<--\[HERE\]/i;
 
 /** Commande donnant le TPS selon le loader (null si aucune commande intégrée). */
 export function tpsCommand(server) {
@@ -126,6 +116,7 @@ export function tpsCommand(server) {
   if (loader.startsWith('neoforge') && server.mcVersion !== '1.20.1') return 'neoforge tps';
   if (loader.startsWith('forge') || loader.startsWith('neoforge')) return 'forge tps';
   if (mcAtLeast(server.mcVersion, '1.20.3')) return 'tick query';
+  if (loader.startsWith('paper')) return 'tps';
   return null;
 }
 
@@ -143,6 +134,8 @@ export function parseTps(lines) {
     const mspt = num(m[1]);
     return { mspt, tps: Math.min(target, 1000 / Math.max(mspt, 0.001)) };
   }
+  m = text.match(/TPS from last [^:]*:\s*\*?([\d.]+)/i); // Paper : moyenne sur 1 min, sans la durée des ticks
+  if (m) return { tps: Math.min(20, num(m[1])), mspt: null };
   return null;
 }
 
@@ -168,7 +161,7 @@ async function pollTps() {
     const r = parseTps(lines);
     if (r) {
       inst.tps = Math.round(r.tps * 10) / 10;
-      inst.mspt = Math.round(r.mspt * 10) / 10;
+      inst.mspt = r.mspt == null ? null : Math.round(r.mspt * 10) / 10;
     } else if (lines.some((l) => /Unknown or incomplete command|Incorrect argument/i.test(l))) {
       inst.tpsUnsupported = true;
     }

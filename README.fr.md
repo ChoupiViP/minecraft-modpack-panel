@@ -11,13 +11,14 @@ Un panel web léger, auto-hébergé, pour créer et gérer des **serveurs Minecr
 ## Fonctionnalités
 
 - **Installation de modpacks en un clic** depuis CurseForge. Le panel utilise le *server pack* officiel quand il existe. Sinon, il reconstruit le serveur depuis le pack client (overrides, mods, loader).
+- **Serveurs sans modpack** : **Vanilla**, **Paper** (plugins) ou **Fabric** (tes propres mods), créés depuis le panel en quelques clics. Pas besoin de clé CurseForge.
 - **Mod loaders** : Forge, NeoForge et Fabric, installés automatiquement.
-- **Java automatique** : la bonne version (8, 17 ou 21) est téléchargée depuis Adoptium (Eclipse Temurin), avec vérification de la somme de contrôle.
+- **Java automatique** : la bonne version (8, 17, 21 ou 25) est téléchargée depuis Adoptium (Eclipse Temurin), avec vérification de la somme de contrôle.
 - **Console en direct** (WebSocket), avec historique des commandes (↑/↓).
 - **Contrôles** : démarrer, arrêter proprement, redémarrer, forcer l'arrêt. Le serveur redémarre automatiquement après un crash.
 - **Joueurs** : liste des joueurs en ligne, op/deop, expulsion, bannissement, whitelist, mode de jeu, joueurs déjà venus.
 - **Performances** : CPU, charge du cœur du jeu (thread principal), RAM et TPS en direct, avec graphiques sur une heure et alertes de lag. Le TPS est lu via `forge tps`, `neoforge tps` ou `tick query` (1.20.3+), sans encombrer la console.
-- **Mods** : liste des mods installés avec leur vrai nom et leur version, activation ou désactivation en un clic (pratique quand un mod fait crasher le serveur), ajout de `.jar` par glisser-déposer, repérage des mods « client uniquement ».
+- **Mods** : liste des mods installés avec leur vrai nom et leur version, activation ou désactivation en un clic (pratique quand un mod fait crasher le serveur), ajout de `.jar` par glisser-déposer, repérage des mods « client uniquement ». Sur Paper, le même onglet gère les **plugins**.
 - **Mise à jour du modpack en un clic** : sauvegarde complète avant (monde, mods, configs), anciens mods retirés, mods ajoutés et configs modifiées conservés, et un bouton pour revenir à la version précédente.
 - **Tâches planifiées** : redémarrage chaque nuit avec annonces aux joueurs (5 min et 1 min avant), démarrage, arrêt, sauvegarde ou commande programmés selon les jours de la semaine.
 - **Gestionnaire de fichiers** : parcourir le dossier du serveur, modifier les configs (`.toml`, `.json`, `.cfg`…) dans le navigateur, envoyer, télécharger et supprimer des fichiers.
@@ -36,7 +37,7 @@ Un panel web léger, auto-hébergé, pour créer et gérer des **serveurs Minecr
 ## Prérequis
 
 - [Node.js](https://nodejs.org/) 20 ou plus récent (installé automatiquement par l'installeur Windows)
-- Une **clé API CurseForge** gratuite : <https://console.curseforge.com/> → *API Keys*
+- Une **clé API CurseForge** gratuite, seulement pour les modpacks : <https://console.curseforge.com/> → *API Keys*
 - Windows, Linux ou macOS. Java est téléchargé automatiquement si besoin.
 
 ## Installation sur Windows (le plus simple)
@@ -72,8 +73,8 @@ npm start
 Puis ouvre <http://localhost:8080> :
 
 1. **Premier lancement** : crée le compte **propriétaire** (nom d'utilisateur + mot de passe).
-2. **Paramètres** : colle ta clé API CurseForge.
-3. **Nouveau serveur** : cherche un modpack, choisis la version, accepte l'EULA, puis clique sur **Créer et installer**.
+2. Pour les modpacks, **Paramètres** : colle ta clé API CurseForge.
+3. **Nouveau serveur** : cherche un modpack, ou choisis Vanilla, Paper ou Fabric, choisis la version, accepte l'EULA, puis clique sur **Créer et installer**.
 4. Une fois l'installation terminée, clique sur **Démarrer**.
 
 ## Plusieurs gestionnaires
@@ -167,6 +168,8 @@ Le panel installe la version requise dans `data/java/` à l'installation d'un mo
 
 - Certains auteurs interdisent le téléchargement de leurs mods via l'API CurseForge. Ceux qui sont utiles au serveur sont listés avec un lien pour les télécharger à la main (les packs de textures et les mods réservés aux joueurs, d'après CurseForge et Modrinth, sont écartés).
 - Quand le serveur est construit depuis un pack client, le panel désactive les mods réservés aux joueurs qu'il reconnaît grâce à CurseForge et Modrinth. Si un mod oublié fait planter le serveur, désactive-le dans l'onglet **Mods**.
+- Vanilla est proposé à partir de Minecraft 1.12, et Paper avant 1.18.1 seulement dans la dernière version de chaque branche (1.16.5, 1.12.2, 1.8.8…) : les autres sont exposées à la faille Log4Shell (CVE-2021-44228). Le panel protège Vanilla 1.12 à 1.18 au démarrage.
+- Les sauvegardes contiennent le monde (toutes les dimensions), pas les données que les plugins gardent dans `plugins/`.
 - Les packs qui utilisent *ServerStarter* ou des scripts d'installation exotiques peuvent demander une intervention manuelle.
 - Le TPS n'est pas mesurable automatiquement sur Fabric avant la 1.20.3, faute de commande intégrée.
 

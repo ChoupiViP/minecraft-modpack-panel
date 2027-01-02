@@ -75,6 +75,7 @@ export function createServer(data) {
     autoRestart: true,
     autoBackup: { enabled: true, intervalHours: 6, keep: 10 },
     pack: data.pack || null,
+    software: data.software || null, // serveur sans modpack : { type: 'vanilla' | 'paper' | 'fabric', version }
     mcVersion: null,
     loader: null,
     installed: false,

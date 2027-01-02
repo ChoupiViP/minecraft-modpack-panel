@@ -14,6 +14,8 @@ const META_FILES = [
   'META-INF/neoforge.mods.toml',
   'META-INF/mods.toml',
   'mcmod.info',
+  'paper-plugin.yml',
+  'plugin.yml',
   'META-INF/MANIFEST.MF',
 ];
 const MAX_META_SIZE = 1024 * 1024;
@@ -62,6 +64,29 @@ function tomlRequires(toml) {
     if (required && tomlValue(section, 'side')?.toUpperCase() !== 'CLIENT') ids.push(tomlValue(section, 'modId'));
   }
   return ids.filter(Boolean);
+}
+
+/** Lit une valeur simple à la racine d'un plugin.yml. */
+function yamlValue(yaml, key) {
+  const m = yaml.match(new RegExp(`^${key}[ \\t]*:[ \\t]*(.*)$`, 'm'));
+  const quoted = m?.[1].match(/^(["'])(.*?)\1/);
+  const value = quoted ? quoted[2] : m?.[1].replace(/\s+#.*$/, '').trim();
+  return value && !/^[>|&*{[]/.test(value) ? value : null;
+}
+
+/** Métadonnées d'un plugin Paper / Spigot. */
+function parsePluginMeta(yaml) {
+  const name = yamlValue(yaml, 'name');
+  const author = yamlValue(yaml, 'author');
+  return {
+    loader: 'paper',
+    modId: name,
+    name,
+    version: yamlValue(yaml, 'version'),
+    description: yamlValue(yaml, 'description') || '',
+    authors: author ? [author] : [],
+    clientOnly: false,
+  };
 }
 
 /** Extrait nom / version / description à partir des fichiers de métadonnées d'un mod. */
@@ -147,12 +172,15 @@ export function parseModMeta(entries) {
   return { version: manifestVersion || null, authors: [], clientOnly: false };
 }
 
-async function readMeta(file, stat) {
+async function readMeta(file, stat, plugin) {
   const key = `${file}|${stat.size}|${stat.mtimeMs}`;
   if (cache.has(key)) return cache.get(key);
   let meta;
   try {
-    meta = parseModMeta(await readJarEntries(file, META_FILES));
+    const entries = await readJarEntries(file, META_FILES);
+    // Un même jar peut être à la fois un mod et un plugin : le type du serveur décide
+    const yaml = plugin && (entries.get('paper-plugin.yml') || entries.get('plugin.yml'));
+    meta = yaml ? parsePluginMeta(yaml) : parseModMeta(entries);
   } catch {
     meta = { authors: [], clientOnly: false, unreadable: true };
   }
@@ -160,7 +188,9 @@ async function readMeta(file, stat) {
   return meta;
 }
 
-const modsDir = (server) => path.join(server.dir, 'mods');
+/** Paper charge des plugins (dossier plugins), les autres des mods. */
+const hasPlugins = (server) => server.software?.type === 'paper';
+const modsDir = (server) => path.join(server.dir, hasPlugins(server) ? 'plugins' : 'mods');
 
 function safeFile(server, fileName) {
   if (!FILE_RE.test(String(fileName || '')) || path.basename(fileName) !== fileName) {
@@ -198,7 +228,7 @@ export async function listMods(server) {
     files.map(async (fileName) => {
       const full = path.join(dir, fileName);
       const stat = await fsp.stat(full);
-      const meta = await readMeta(full, stat);
+      const meta = await readMeta(full, stat, hasPlugins(server));
       return { fileName, enabled: !fileName.toLowerCase().endsWith('.disabled'), size: stat.size, ...meta };
     }),
   );

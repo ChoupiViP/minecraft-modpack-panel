@@ -33,6 +33,9 @@ function levelName(server) {
   return readLevel(server.dir);
 }
 
+/** Dossiers du monde : Paper range le Nether et l'End à part (world_nether, world_the_end). */
+const worldDirs = (level) => [level, `${level}_nether`, `${level}_the_end`];
+
 export async function listBackups(id) {
   const dir = backupDir(id);
   if (!fs.existsSync(dir)) return [];
@@ -100,11 +103,12 @@ export async function createBackup(server, { auto = false } = {}) {
   try {
     if (running) {
       sendCommand(server.id, 'save-off');
-      const saved = inst.waitForLine(/Saved the (game|world)|ThreadedAnvilChunkStorage.*saved|All dimensions are saved/i, 60_000);
+      // Seule cette dernière ligne compte : « All chunks are saved » arrive avant que tout soit écrit
+      const saved = inst.waitForLine(/Saved the (game|world)/i, 60_000);
       sendCommand(server.id, 'save-all flush');
       await saved.catch(() => inst.log(t('backup_no_confirm')));
     }
-    await zipDir(worldDir, level, dest);
+    await zipDirs(server.dir, worldDirs(level), dest);
     const size = (await fsp.stat(dest)).size;
     inst.log(t('backup_done', { size: (size / 1048576).toFixed(1) }));
   } catch (e) {
@@ -121,20 +125,43 @@ export async function createBackup(server, { auto = false } = {}) {
   return name;
 }
 
-function zipDir(srcDir, prefix, dest) {
-  // session.lock est verrouillé par le serveur sous Windows
-  return writeZip(dest, (archive) => archive.glob('**/*', { cwd: srcDir, dot: true, ignore: ['session.lock'] }, { prefix }));
+function zipDirs(root, dirs, dest) {
+  return writeZip(dest, (archive) => {
+    for (const d of dirs.filter((name) => fs.existsSync(path.join(root, name)))) {
+      // session.lock est verrouillé par le serveur sous Windows
+      archive.glob('**/*', { cwd: path.join(root, d), dot: true, ignore: ['session.lock'] }, { prefix: d });
+    }
+  });
 }
 
-function writeZip(dest, addFiles) {
+/** Un fichier remplacé pendant la copie (le serveur écrit encore) bloquerait l'archive : on recommence. */
+async function writeZip(dest, addFiles) {
+  for (let attempt = 1; ; attempt++) {
+    try {
+      return await tryWriteZip(dest, addFiles);
+    } catch (e) {
+      if (e.code !== 'ENOENT' || attempt === 4) throw e;
+      await new Promise((r) => setTimeout(r, attempt * 1000));
+    }
+  }
+}
+
+function tryWriteZip(dest, addFiles) {
   return new Promise((resolve, reject) => {
     const tmp = dest + '.part';
     const out = fs.createWriteStream(tmp);
     const archive = archiver('zip', { zlib: { level: 6 } });
-    out.on('close', () => fsp.rename(tmp, dest).then(resolve, reject));
-    out.on('error', reject);
-    archive.on('error', reject);
-    archive.on('warning', (e) => (e.code === 'ENOENT' ? null : reject(e)));
+    let failure = null;
+    const fail = (e) => {
+      if (failure) return;
+      failure = e;
+      archive.abort();
+      out.destroy(); // « close » suit : le fichier est alors libéré (Windows)
+    };
+    out.on('close', () => (failure ? reject(failure) : fsp.rename(tmp, dest).then(resolve, reject)));
+    out.on('error', fail);
+    archive.on('error', fail);
+    archive.on('warning', fail);
     archive.pipe(out);
     addFiles(archive);
     archive.finalize();
@@ -188,6 +215,32 @@ async function restoreFull(server, file, keepWorld) {
   await fsp.rm(work, { recursive: true, force: true }).catch(() => {});
 }
 
+/** Remplace les dossiers du monde présents dans la sauvegarde ; en cas d'erreur, le monde actuel est remis en place. */
+async function restoreWorld(server, file, level) {
+  const work = path.join(TMP_DIR, `${server.id}.restore`);
+  await fsp.rm(work, { recursive: true, force: true });
+  const moves = new Moves();
+  try {
+    await extractZip(file, work);
+    await fsp.mkdir(server.dir, { recursive: true });
+    const found = worldDirs(level).filter((d) => fs.existsSync(path.join(work, d)));
+    // Monde renommé depuis la sauvegarde (level-name) : on remet ce qu'elle contient
+    for (const name of found.length ? found : await fsp.readdir(work)) {
+      const current = path.join(server.dir, name);
+      if (fs.existsSync(current)) {
+        await fsp.rm(`${current}.before-restore`, { recursive: true, force: true });
+        await moves.move(current, `${current}.before-restore`);
+      }
+      await moves.move(path.join(work, name), current);
+    }
+  } catch (e) {
+    await moves.undo();
+    throw e;
+  } finally {
+    await fsp.rm(work, { recursive: true, force: true }).catch(() => {});
+  }
+}
+
 /**
  * Restaure une sauvegarde : le monde, ou tout le serveur si elle est complète.
  * L'ancien monde est conservé sous "<monde>.before-restore".
@@ -198,8 +251,6 @@ export async function restoreBackup(server, name, { keepWorld = true } = {}) {
   const file = backupPath(server.id, name);
   if (!fs.existsSync(file)) throw err('backup_not_found', {}, 404);
   const level = levelName(server);
-  const worldDir = path.join(server.dir, level);
-  const previous = path.join(server.dir, `${level}.before-restore`);
   inst.setStatus('restoring');
   try {
     inst.log(t('restore_started', { name }));
@@ -208,11 +259,7 @@ export async function restoreBackup(server, name, { keepWorld = true } = {}) {
       inst.log(t('restore_done', { folder: `${level}.before-restore` }));
       return;
     }
-    if (fs.existsSync(worldDir)) {
-      await fsp.rm(previous, { recursive: true, force: true });
-      await fsp.rename(worldDir, previous);
-    }
-    await extractZip(file, server.dir);
+    await restoreWorld(server, file, level);
     inst.log(t('restore_done', { folder: `${level}.before-restore` }));
   } finally {
     inst.setStatus('stopped');
