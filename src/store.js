@@ -10,8 +10,9 @@ export const DATA_DIR = process.env.PANEL_DATA_DIR ? path.resolve(process.env.PA
 export const SERVERS_DIR = path.join(DATA_DIR, 'servers');
 export const BACKUPS_DIR = path.join(DATA_DIR, 'backups');
 export const TMP_DIR = path.join(DATA_DIR, 'tmp');
+export const PACKS_DIR = path.join(DATA_DIR, 'packs'); // contenu d'origine du modpack de chaque serveur
 
-for (const d of [DATA_DIR, SERVERS_DIR, BACKUPS_DIR, TMP_DIR]) fs.mkdirSync(d, { recursive: true });
+for (const d of [DATA_DIR, SERVERS_DIR, BACKUPS_DIR, TMP_DIR, PACKS_DIR]) fs.mkdirSync(d, { recursive: true });
 
 const SETTINGS_FILE = path.join(DATA_DIR, 'settings.json');
 const SERVERS_FILE = path.join(DATA_DIR, 'servers.json');

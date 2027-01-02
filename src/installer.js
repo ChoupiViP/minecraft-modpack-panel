@@ -4,7 +4,7 @@ import fsp from 'node:fs/promises';
 import path from 'node:path';
 import * as cf from './curseforge.js';
 import { findClientOnly } from './modrinth.js';
-import { disableClientMods } from './mods.js';
+import { disableClientMods, sha1File } from './mods.js';
 import { TMP_DIR, updateServer } from './store.js';
 import { ensureJavaFor } from './java.js';
 import { t, err } from './i18n.js';
@@ -168,7 +168,29 @@ export async function refreshMissingMods(server) {
   updateServer(server.id, { missingMods, missingChecked: true });
 }
 
-async function downloadMods(files, dir, log) {
+/** Mods d'un manifest CurseForge, sans les télécharger : sert à savoir ce qu'une ancienne version contenait. */
+export async function listPackMods(files) {
+  const wanted = files.filter((f) => f.required !== false);
+  const infos = wanted.length ? await fetchFiles(wanted.map((f) => f.fileID)) : [];
+  return infos
+    .filter((f) => f.fileName?.toLowerCase().endsWith('.jar'))
+    .map((f) => ({ file: f.fileName, project: f.modId, missing: !f.downloadUrl }));
+}
+
+/** Reprend un mod déjà présent dans `reuseDir` (même nom et même contenu) au lieu de le télécharger. */
+async function reuseMod(info, reuseDir, dest) {
+  const sha1 = info?.hashes?.find((h) => h.algo === cf.HASH_SHA1)?.value;
+  if (!reuseDir || !sha1) return false;
+  for (const name of [info.fileName, `${info.fileName}.disabled`]) {
+    const src = path.join(reuseDir, name);
+    if (!fs.existsSync(src) || (await sha1File(src)) !== sha1) continue;
+    await fsp.copyFile(src, dest);
+    return true;
+  }
+  return false;
+}
+
+async function downloadMods(files, dir, log, reuseDir) {
   const wanted = files.filter((f) => f.required !== false);
   const infos = await fetchFiles(wanted.map((f) => f.fileID));
   const byId = new Map(infos.map((f) => [f.id, f]));
@@ -176,15 +198,22 @@ async function downloadMods(files, dir, log) {
   await fsp.mkdir(modsDir, { recursive: true });
 
   const missing = [];
+  const projects = {}; // nom de fichier -> projet CurseForge
   let done = 0;
   log(t('mods_downloading', { count: wanted.length }));
   await pool(wanted, 6, async (f) => {
     const info = byId.get(f.fileID);
+    const isJar = Boolean(info?.fileName?.toLowerCase().endsWith('.jar'));
+    if (isJar) projects[info.fileName] = f.projectID;
+    if (isJar && (await reuseMod(info, reuseDir, path.join(modsDir, info.fileName)))) {
+      done++;
+      return;
+    }
     if (!info?.downloadUrl) {
       missing.push({ modId: f.projectID, fileId: f.fileID, fileName: info?.fileName || null });
       return;
     }
-    if (!info.fileName.toLowerCase().endsWith('.jar')) return; // resource packs / shaders : inutiles côté serveur
+    if (!isJar) return; // resource packs / shaders : inutiles côté serveur
     const dest = path.join(modsDir, info.fileName);
     if (!fs.existsSync(dest)) {
       try {
@@ -214,22 +243,61 @@ async function downloadMods(files, dir, log) {
       m.url = mod?.links?.websiteUrl ? `${mod.links.websiteUrl}/files/${m.fileId}` : null;
       log(t(needed.includes(m) ? 'mod_not_downloadable' : 'mod_not_for_server', { name: m.name, file: m.fileName ? `(${m.fileName})` : '' }));
     }
-    return needed;
+    return { missing: needed, projects };
   }
-  return missing;
+  return { missing, projects };
 }
 
 /**
- * Installe le modpack d'un serveur. Préfère le "server pack" officiel ; sinon reconstruit
- * le serveur depuis le pack client (overrides + mods + loader).
+ * Télécharge et extrait les fichiers d'une version de modpack dans `dir` : le "server pack" officiel
+ * si possible, sinon les overrides du pack client (les mods de son manifest restent à télécharger).
  */
-export async function installPack(server, log) {
+export async function extractPack(file, modId, dir, tmp, log) {
+  const progress = (label) => (pct) => log(`  ${label} ${pct}%`);
+  let usedServerPack = false;
+  if (file.serverPackFileId) {
+    const sp = await cf.getFile(modId, file.serverPackFileId);
+    if (sp.downloadUrl) {
+      log(t('serverpack_downloading', { file: sp.fileName }));
+      const zip = path.join(tmp, 'serverpack.zip');
+      await download(sp.downloadUrl, zip, { onProgress: progress('server pack') });
+      log(t('extracting'));
+      await extractZip(zip, dir, { stripSingleRoot: true, tmpDir: tmp });
+      usedServerPack = true;
+    } else {
+      log(t('serverpack_not_api'));
+    }
+  } else {
+    log(t('no_serverpack'));
+  }
+
+  let manifest = null;
+  if (!usedServerPack || (!detectLaunch(dir) && !findInstaller(dir))) {
+    if (!file.downloadUrl) throw err('pack_no_api');
+    log(t('client_downloading', { file: file.fileName }));
+    const zip = path.join(tmp, 'client.zip');
+    await download(file.downloadUrl, zip, { onProgress: progress('pack client') });
+    const clientDir = path.join(tmp, 'client');
+    await extractZip(zip, clientDir);
+    manifest = JSON.parse(await fsp.readFile(path.join(clientDir, 'manifest.json'), 'utf8'));
+    if (!usedServerPack) {
+      const overrides = path.join(clientDir, manifest.overrides || 'overrides');
+      if (fs.existsSync(overrides)) await moveMerge(overrides, dir);
+    }
+  }
+  return { usedServerPack, manifest };
+}
+
+/**
+ * Installe le modpack d'un serveur dans `server.dir`, sans toucher à la fiche du serveur : le résultat
+ * est renvoyé. `reuseDir` : dossier de mods où reprendre les fichiers inchangés (mise à jour).
+ */
+export async function installPack(server, log, { reuseDir } = {}) {
   const { modId, fileId } = server.pack;
   const dir = server.dir;
   const tmp = path.join(TMP_DIR, server.id);
   await fsp.rm(tmp, { recursive: true, force: true });
   await fsp.mkdir(tmp, { recursive: true });
-  const progress = (label) => (pct) => log(`  ${label} ${pct}%`);
 
   try {
     const file = await cf.getFile(modId, fileId);
@@ -237,50 +305,23 @@ export async function installPack(server, log) {
 
     // Java adapté à la version de Minecraft (téléchargé automatiquement si absent)
     const mcGuess = file.gameVersions.find((v) => /^\d+\.\d+(\.\d+)?$/.test(v));
+    let javaPath = server.javaPath;
     try {
-      const javaPath = await ensureJavaFor(mcGuess, log);
-      if (javaPath && javaPath !== server.javaPath) {
-        server.javaPath = javaPath;
-        updateServer(server.id, { javaPath });
+      const found = await ensureJavaFor(mcGuess, log);
+      if (found && found !== javaPath) {
+        javaPath = found;
         log(t('java_used', { path: javaPath }));
       }
     } catch (e) {
       log(t('java_auto_failed', { error: e.message }));
     }
-    let usedServerPack = false;
+
+    const { usedServerPack, manifest } = await extractPack(file, modId, dir, tmp, log);
     let missingMods = [];
-
-    if (file.serverPackFileId) {
-      const sp = await cf.getFile(modId, file.serverPackFileId);
-      if (sp.downloadUrl) {
-        log(t('serverpack_downloading', { file: sp.fileName }));
-        const zip = path.join(tmp, 'serverpack.zip');
-        await download(sp.downloadUrl, zip, { onProgress: progress('server pack') });
-        log(t('extracting'));
-        await extractZip(zip, dir, { stripSingleRoot: true, tmpDir: tmp });
-        usedServerPack = true;
-      } else {
-        log(t('serverpack_not_api'));
-      }
-    } else {
-      log(t('no_serverpack'));
-    }
-
-    let manifest = null;
-    if (!usedServerPack || (!detectLaunch(dir) && !findInstaller(dir))) {
-      if (!file.downloadUrl) throw err('pack_no_api');
-      log(t('client_downloading', { file: file.fileName }));
-      const zip = path.join(tmp, 'client.zip');
-      await download(file.downloadUrl, zip, { onProgress: progress('pack client') });
-      const clientDir = path.join(tmp, 'client');
-      await extractZip(zip, clientDir);
-      manifest = JSON.parse(await fsp.readFile(path.join(clientDir, 'manifest.json'), 'utf8'));
-      if (!usedServerPack) {
-        const overrides = path.join(clientDir, manifest.overrides || 'overrides');
-        if (fs.existsSync(overrides)) await moveMerge(overrides, dir);
-        missingMods = await downloadMods(manifest.files || [], dir, log);
-        log(t('client_only_hint'));
-      }
+    let projects = {};
+    if (!usedServerPack) {
+      ({ missing: missingMods, projects } = await downloadMods(manifest.files || [], dir, log, reuseDir));
+      log(t('client_only_hint'));
     }
 
     const mcVersion = manifest?.minecraft?.version || file.gameVersions.find((v) => /^\d+\.\d+(\.\d+)?$/.test(v)) || null;
@@ -290,12 +331,12 @@ export async function installPack(server, log) {
     let launch = detectLaunch(dir);
     if (!launch) {
       const inst = findInstaller(dir);
-      if (inst) await runInstaller(dir, inst, server.javaPath, log);
-      else if (loaderId && mcVersion) await installLoader(dir, mcVersion, loaderId, server.javaPath, log);
+      if (inst) await runInstaller(dir, inst, javaPath, log);
+      else if (loaderId && mcVersion) await installLoader(dir, mcVersion, loaderId, javaPath, log);
       launch = detectLaunch(dir);
     }
     if (!launch) throw err('launch_unknown');
-    launch = await upgradeBrokenForge(dir, launch, server.javaPath, log);
+    launch = await upgradeBrokenForge(dir, launch, javaPath, log);
 
     fs.writeFileSync(path.join(dir, 'eula.txt'), 'eula=true\n');
     setProperties(path.join(dir, 'server.properties'), {
@@ -303,8 +344,7 @@ export async function installPack(server, log) {
       motd: server.name.replace(/[\r\n]/g, ' '),
     });
 
-    log(t('install_done', { loader: loaderId || launch.type, mc: mcVersion || '?' }));
-    return { mcVersion, loader: loaderId || launch.type, missingMods, missingChecked: true };
+    return { result: { mcVersion, loader: loaderId || launch.type, missingMods, missingChecked: true, javaPath }, projects };
   } finally {
     await fsp.rm(tmp, { recursive: true, force: true }).catch(() => {});
   }

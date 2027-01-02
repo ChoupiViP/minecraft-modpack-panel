@@ -18,6 +18,7 @@ A lightweight, self-hosted web panel to create and manage **modded Minecraft ser
 - **Players**: online list, op/deop, kick, ban/unban, whitelist, game mode and returning players.
 - **Performance**: live CPU, game core load (main thread), RAM and TPS with one-hour charts and lag warnings. TPS is read with `forge tps`, `neoforge tps` or `tick query` (1.20.3+), without cluttering the console.
 - **Mods**: list installed mods with their real name and version, enable/disable one in a click (handy when a mod crashes the server), add `.jar` files by drag and drop, and spot *client-only* mods.
+- **One-click modpack update**: full backup first (world, mods, configs), old mods removed, your own mods and modified configs kept, and a button to go back to the previous version.
 - **Scheduled tasks**: nightly restart with in-game warnings (5 min and 1 min before), scheduled start/stop/backup/command, per day of the week.
 - **File manager**: browse the server folder, edit configs (`.toml`, `.json`, `.cfg`…) in the browser, upload, download and delete files.
 - **Crash reports**: when a server crashes, the panel shows the cause, the suspected mods and the missing dependencies, with a link to the full report.
@@ -176,6 +177,8 @@ The panel installs the required version into `data/java/` when it installs a mod
 ```
 src/server.js           REST API + WebSocket + static files
 src/installer.js        modpack + loader installation, launch detection
+src/updater.js          modpack update (compare, swap, recover)
+src/pack-files.js       original content of each installed modpack
 src/process-manager.js  Java processes, console, status, players, auto-restart
 src/stats.js            CPU / RAM / TPS sampling
 src/players.js          player management (ops, whitelist, bans)

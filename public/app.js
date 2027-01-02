@@ -581,6 +581,7 @@ function renderStatus() {
   ctrl.querySelectorAll('[data-a]').forEach((b) =>
     b.addEventListener('click', () => {
       if (b.dataset.a === 'kill' && !confirm(t('ctrl.killConfirm'))) return;
+      if (b.dataset.a === 'start') s.updateError = null;
       act(() => api(`/servers/${s.id}/${b.dataset.a}`, { method: 'POST' }));
     }),
   );
@@ -599,10 +600,94 @@ function renderAlerts(s) {
   if (s.runtime.status === 'install-failed') {
     html += `<div class="err-box">${t('alerts.installFailed')} <button class="btn sm" id="reinstall">${t('alerts.retry')}</button></div>`;
   }
-  box.innerHTML = html + '<div id="crash-alert"></div><div id="java-alert"></div>';
+  if (s.updateError) html += `<div class="err-box">${t('up.failed')}<div class="small" style="margin-top:6px">${esc(s.updateError)}</div></div>`;
+  box.innerHTML = html + '<div id="crash-alert"></div><div id="java-alert"></div><div id="update-alert"></div>';
   $('#reinstall')?.addEventListener('click', () => act(() => api(`/servers/${s.id}/reinstall`, { method: 'POST', body: {} })));
   if (s.installed) checkJavaAlert(s);
+  showUpdateAlert(s);
   if (s.runtime.status === 'crashed') showCrashAlert(s);
+}
+
+// --- Mise à jour du modpack ---
+const updatable = (s) => can('config') && s.installed && s.pack;
+const packVersion = (s) => s.pack?.version || String(s.pack?.fileId || '');
+const packMc = (f) => f.gameVersions.filter((v) => /^\d/.test(v));
+
+/** Bandeau « nouvelle version », sur tous les onglets sauf Mods (qui a sa propre carte). */
+async function showUpdateAlert(s) {
+  if (!updatable(s) || state.view.tab === 'mods' || s.runtime.status === 'installing') return;
+  const info = await api(`/servers/${s.id}/update`).catch(() => null); // CurseForge injoignable : rien à signaler ici
+  const box = $('#update-alert');
+  if (!box || !info?.latest || state.view.id !== s.id) return;
+  box.innerHTML = `<div class="info-box row"><span style="flex:1">${t('up.available', { version: esc(info.latest.name), current: esc(packVersion(s)) })}</span>
+    <button class="btn primary sm" id="update-now">${t('up.button')}</button></div>`;
+  $('#update-now').addEventListener('click', () => startPackUpdate(s, info.latest));
+}
+
+async function startPackUpdate(s, file) {
+  const lines = [t('up.confirm', { from: packVersion(s), to: file.name })];
+  const mc = packMc(file);
+  if (s.mcVersion && mc.length && !mc.includes(s.mcVersion)) lines.push(t('up.confirmMc', { from: s.mcVersion, to: mc.join(', ') }));
+  if (file.id < s.pack.fileId) lines.push(t('up.confirmOlder'));
+  if (s.runtime.status === 'running') lines.push(t('up.confirmRunning', { n: s.runtime.players.length }));
+  if (!confirm(lines.join('\n\n'))) return;
+  const ok = await act(() => api(`/servers/${s.id}/update`, { method: 'POST', body: { fileId: file.id } }));
+  if (ok) navigate({ name: 'server', id: s.id, tab: 'console' }); // suivi en direct
+}
+
+async function rollbackPack(s) {
+  const u = s.lastUpdate;
+  if (!confirm(t('up.rollbackConfirm', { version: u.from, date: fmtDate(u.date), folder: 'world.before-restore' }))) return;
+  const ok = await act(() => api(`/servers/${s.id}/backups/${encodeURIComponent(u.backup)}/restore`, { method: 'POST' }), t('up.rolledBack'));
+  if (ok) {
+    await refreshServers();
+    render();
+  }
+}
+
+/** Carte du modpack en haut de l'onglet Mods : version, mise à jour, retour en arrière. */
+async function renderPackCard(s, fresh = false) {
+  const box = $('#pack-card');
+  if (!box || !s.pack || !s.installed) return;
+  const u = s.lastUpdate;
+  const busy = !['running', 'stopped', 'crashed'].includes(s.runtime.status);
+  const stopped = ['stopped', 'crashed'].includes(s.runtime.status);
+  box.innerHTML = `<div class="card" style="margin-bottom:16px">
+    <div class="row"><div style="flex:1;min-width:200px"><b>${esc(s.pack.name || t('up.card'))}</b>
+      <div class="small muted">${t('up.installed', { version: esc(packVersion(s)) })}</div></div>
+      <div class="row" id="pack-actions">${can('config') ? `<span class="small muted">${t('up.checking')}</span>` : ''}</div></div>
+    <div id="pack-versions"></div>
+    ${u ? `<div class="small muted" style="margin-top:10px">${t('up.last', { date: fmtDate(u.date), from: esc(u.from), to: esc(u.to) })}
+      ${can('backups') ? `<button class="btn sm" id="pack-rollback" ${stopped ? '' : 'disabled'}>${t('up.rollback', { version: esc(u.from) })}</button>` : ''}
+      ${u.keptMods.length ? `<div style="margin-top:6px">${t('up.keptMods', { names: esc(u.keptMods.join(', ')) })}</div>` : ''}
+      ${u.keptConfigs.length ? `<details style="margin-top:6px"><summary>${t('up.keptConfigs', { n: u.keptConfigs.length, folder: '<code>modpack-new-configs</code>' })}</summary>
+        <div class="mono">${u.keptConfigs.map(esc).join('<br>')}</div></details>` : ''}</div>` : ''}
+  </div>`;
+  $('#pack-rollback')?.addEventListener('click', () => rollbackPack(s));
+  if (!can('config')) return;
+
+  const here = () => state.view.id === s.id && $('#pack-actions') && box.isConnected;
+  let info;
+  try {
+    info = await api(`/servers/${s.id}/update${fresh ? '?fresh=1' : ''}`);
+  } catch (e) {
+    if (here()) $('#pack-actions').innerHTML = `<span class="small err">${esc(e.message)}</span>`;
+    return;
+  }
+  if (!here()) return;
+  const dis = busy ? 'disabled' : '';
+  $('#pack-actions').innerHTML = info.latest
+    ? `<span class="small">${esc(info.latest.name)}</span><button class="btn primary" id="pack-update" ${dis}>${t('up.button')}</button>`
+    : `<span class="small">${t('up.upToDate')}</span><button class="btn sm" id="pack-check">${t('up.check')}</button>`;
+  $('#pack-update')?.addEventListener('click', () => startPackUpdate(s, info.latest));
+  $('#pack-check')?.addEventListener('click', () => renderPackCard(s, true));
+  const others = info.files.filter((f) => f.id !== s.pack.fileId);
+  if (!others.length) return;
+  $('#pack-versions').innerHTML = `<details class="small" style="margin-top:10px"><summary>${t('up.other')}</summary>
+    <div class="row" style="margin-top:8px"><select id="pack-other" style="flex:1;min-width:0">${others
+      .map((f) => `<option value="${f.id}">${esc(f.name)}${{ 2: ' [beta]', 3: ' [alpha]' }[f.releaseType] || ''} — MC ${esc(packMc(f).join(', '))}</option>`)
+      .join('')}</select><button class="btn sm" id="pack-install" ${dis}>${t('up.otherButton')}</button></div></details>`;
+  $('#pack-install').addEventListener('click', () => startPackUpdate(s, others.find((f) => f.id === Number($('#pack-other').value))));
 }
 
 /** Met à jour le bandeau des mods manquants après un changement dans le dossier du serveur. */
@@ -619,6 +704,8 @@ async function showCrashAlert(s) {
   const crash = await api(`/servers/${s.id}/crashes/latest`).catch(() => null);
   const box = $('#crash-alert');
   if (!box || state.view.id !== s.id) return;
+  // Crash dans les 2 jours suivant une mise à jour : proposer l'ancienne version
+  const u = s.lastUpdate && Date.now() - new Date(s.lastUpdate.date) < 2 * 86400_000 ? s.lastUpdate : null;
   const lines = [];
   if (crash?.description) lines.push(`<b>${esc(crash.description)}</b>`);
   if (crash?.exception) lines.push(`<code class="small">${esc(crash.exception)}</code>`);
@@ -626,7 +713,10 @@ async function showCrashAlert(s) {
   if (crash?.missingDeps?.length) lines.push(t('crash.missing', { deps: `<b>${esc(crash.missingDeps.join(', '))}</b>` }));
   box.innerHTML = `<div class="err-box"><div style="font-weight:600;margin-bottom:6px">${t('crash.title')}</div>
     ${crash ? lines.map((l) => `<div>${l}</div>`).join('') : `<div class="small">${t('crash.noReport')}</div>`}
-    ${crash ? `<button class="btn sm" id="open-crash" style="margin-top:8px">${t('crash.open')}</button>` : ''}</div>`;
+    ${crash ? `<button class="btn sm" id="open-crash" style="margin-top:8px">${t('crash.open')}</button>` : ''}
+    ${u ? `<div style="margin-top:8px">${t('up.crashHint', { from: esc(u.from), to: esc(u.to) })}
+      ${can('backups') ? `<button class="btn sm" id="crash-rollback">${t('up.rollback', { version: esc(u.from) })}</button>` : ''}</div>` : ''}</div>`;
+  $('#crash-rollback')?.addEventListener('click', () => rollbackPack(s));
   $('#open-crash')?.addEventListener('click', () => {
     filesView.openFile = crash.path;
     filesView.path = 'crash-reports';
@@ -940,11 +1030,12 @@ async function loadMods(id) {
     box.innerHTML = `<div class="err-box">${esc(e.message)}</div>`;
     return;
   }
-  if (state.view.id !== id || state.view.tab !== 'mods') return;
+  if (state.view.id !== id || state.view.tab !== 'mods' || !box.isConnected) return;
   const keep = modsView.id === id ? { query: modsView.query, filter: modsView.filter } : { query: '', filter: 'all' };
   Object.assign(modsView, { id, ...data, ...keep });
   const dis = data.running ? 'disabled' : '';
   box.innerHTML = `
+    <div id="pack-card"></div>
     ${data.running ? `<div class="warn-box">${t('mods.mustStop')}</div>` : ''}
     <div class="row" style="margin-bottom:12px">
       <input id="mod-q" placeholder="${esc(t('mods.filterPh'))}" value="${esc(modsView.query)}" style="flex:1;min-width:180px">
@@ -958,6 +1049,8 @@ async function loadMods(id) {
     <p class="small muted" id="mod-count"></p>
     <div id="mod-list" class="mod-list ${data.running ? '' : 'droppable'}"></div>
     <p class="small muted" style="margin-top:12px">${t('mods.restartHint')}${data.running ? '' : ' · ' + t('mods.dropHint')}</p>`;
+
+  renderPackCard(state.servers.get(id));
 
   $('#mod-q').addEventListener('input', (e) => {
     modsView.query = e.target.value;
@@ -1423,7 +1516,7 @@ async function tabBackups(s) {
       </div>
       ${list.length ? `<table><thead><tr><th>${t('bk.name')}</th><th>${t('bk.date')}</th><th>${t('bk.size')}</th><th></th></tr></thead><tbody>${list
         .map(
-          (b) => `<tr><td>${b.auto ? '⏱' : '👤'} ${esc(b.name)}</td><td>${fmtDate(b.date)}</td><td>${fmtSize(b.size)}</td>
+          (b) => `<tr><td>${b.auto ? '⏱' : b.full ? '⬆' : '👤'} ${esc(b.name)}${b.full ? ` <span class="tag" title="${esc(t('bk.fullTitle'))}">${t('bk.full')}</span>` : ''}</td><td>${fmtDate(b.date)}</td><td>${fmtSize(b.size)}</td>
           <td class="row" style="justify-content:flex-end">
             <a class="btn sm" href="/api/servers/${esc(s.id)}/backups/${encodeURIComponent(b.name)}/download">${t('bk.download')}</a>
             <button class="btn sm" data-restore="${esc(b.name)}">${t('bk.restore')}</button>
@@ -1440,7 +1533,8 @@ async function tabBackups(s) {
       b.addEventListener('click', async () => {
         if (!confirm(t('bk.restoreConfirm', { name: b.dataset.restore }))) return;
         await act(() => api(`/servers/${s.id}/backups/${encodeURIComponent(b.dataset.restore)}/restore`, { method: 'POST' }), t('bk.restored'));
-        load();
+        if (b.dataset.restore.startsWith('update-')) refreshServers().then(render); // version du modpack changée
+        else load();
       }),
     );
     box.querySelectorAll('[data-del]').forEach((b) =>

@@ -225,6 +225,7 @@ const ROUTES = [
   ['PATCH', new RegExp(`^${S}$`), 'config'],
   ['DELETE', new RegExp(`^${S}$`), 'delete'],
   ['POST', new RegExp(`^${S}/reinstall$`), 'config'],
+  ['*', new RegExp(`^${S}/update$`), 'config'],
   ['POST', new RegExp(`^${S}/(start|stop|restart|kill)$`), 'control'],
   ['POST', new RegExp(`^${S}/command$`), 'console'],
   ['GET', new RegExp(`^${S}/(logs|stats|players|mods|schedules|backups|crashes(/latest)?)$`), 'view'],

@@ -94,6 +94,7 @@ export function start(server) {
   const inst = getInstance(server.id);
   if (inst.proc || BUSY.has(inst.status)) throw err('already_busy', { status: inst.status }, 409);
   if (!server.installed) throw err('not_installed', {}, 409);
+  if (server.updating) throw err('update_blocked', { name: server.updating }, 409); // fichiers à moitié échangés
   const launch = detectLaunch(server.dir);
   if (!launch) throw err('launch_not_found');
 

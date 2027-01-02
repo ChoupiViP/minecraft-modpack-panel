@@ -9,6 +9,8 @@ import * as store from './store.js';
 import * as cf from './curseforge.js';
 import * as pm from './process-manager.js';
 import * as backups from './backups.js';
+import { checkUpdate, checkCanUpdate, updatePack, recoverUpdates } from './updater.js';
+import { snapshot, savePack, forgetPack } from './pack-files.js';
 import { installPack, refreshMissingMods } from './installer.js';
 import { t, err } from './i18n.js';
 import { readProperties, setProperties } from './util.js';
@@ -330,8 +332,11 @@ function runInstall(server) {
   inst.logs = [];
   inst.setStatus('installing');
   installPack(server, (l) => inst.log(l))
-    .then((result) => {
+    .then(async ({ result, projects }) => {
+      // Contenu d'origine du modpack : permet ensuite de le mettre à jour sans toucher aux fichiers du joueur
+      savePack(server.id, server.pack.fileId, await snapshot(server.dir, { projects, missing: result.missingMods }));
       store.updateServer(server.id, { ...result, installed: true });
+      inst.log(t('install_done', { loader: result.loader, mc: result.mcVersion || '?' }));
       inst.setStatus('stopped');
       const rec = recommendedJava(result.mcVersion);
       if (rec) inst.log(t('java_recommended', { version: rec, mc: result.mcVersion }));
@@ -345,9 +350,28 @@ function runInstall(server) {
 app.post('/api/servers/:id/reinstall', wrap(async (req, res) => {
   const s = serverOr404(req);
   if (pm.getInstance(s.id).proc || pm.isBusy(s.id)) throw err('stop_first', {}, 409);
+  // Déjà installé : même chemin qu'une mise à jour, pour ne rien écraser ni laisser de mods en double
+  if (s.installed) return startUpdate(s, Number(req.body?.fileId) || s.pack?.fileId, res);
   if (req.body?.fileId) store.updateServer(s.id, { pack: { ...s.pack, fileId: Number(req.body.fileId), version: req.body.versionName } });
   runInstall(s);
   res.json({ ok: true });
+}));
+
+// ---------- Mise à jour du modpack ----------
+async function startUpdate(s, fileId, res) {
+  checkCanUpdate(s);
+  const file = await cf.getFile(s.pack.modId, fileId);
+  checkCanUpdate(s); // l'état a pu changer pendant la requête
+  updatePack(s, { fileId: file.id, version: file.displayName }).catch((e) => pm.getInstance(s.id).log(`[Panel] ${e.message}`));
+  res.status(202).json({ ok: true });
+}
+app.get('/api/servers/:id/update', wrap(async (req, res) => {
+  res.json(await checkUpdate(serverOr404(req), { fresh: req.query.fresh === '1' }));
+}));
+app.post('/api/servers/:id/update', wrap(async (req, res) => {
+  const fileId = Number(req.body?.fileId);
+  if (!fileId) throw err('no_modpack', {}, 400);
+  await startUpdate(serverOr404(req), fileId, res);
 }));
 
 app.patch('/api/servers/:id', wrap(async (req, res) => {
@@ -383,6 +407,7 @@ app.delete('/api/servers/:id', wrap(async (req, res) => {
   if (pm.getInstance(s.id).proc || pm.isBusy(s.id)) throw err('stop_before_delete', {}, 409);
   store.removeServer(s.id);
   users.forgetServer(s.id);
+  forgetPack(s.id);
   await fsp.rm(s.dir, { recursive: true, force: true });
   if (req.query.backups === '1') await fsp.rm(path.join(store.BACKUPS_DIR, s.id), { recursive: true, force: true });
   res.json({ ok: true });
@@ -394,6 +419,7 @@ app.post('/api/servers/:id/start', wrap(async (req, res) => {
   if (inst.proc || pm.isBusy(s.id)) throw err('already_busy', { status: inst.status }, 409);
   if (!s.installed) throw err('not_installed', {}, 409);
   pm.start(await ensureServerJava(s, (l) => inst.log(l)));
+  if (s.updateError) store.updateServer(s.id, { updateError: null });
   res.json({ ok: true });
 }));
 app.post('/api/servers/:id/stop', wrap(async (req, res) => {
@@ -589,6 +615,8 @@ for (const s of store.listServers()) {
   if (!s.installed) pm.getInstance(s.id).status = 'install-failed';
 }
 
+const recovered = recoverUpdates();
+
 backups.startScheduler();
 startNotifications();
 
@@ -601,7 +629,8 @@ store
       try {
         const log = (l) => pm.getInstance(s.id).log(l);
         log(t('autostart_server'));
-        ensureServerJava(store.getServer(s.id), log)
+        recovered
+          .then(() => ensureServerJava(store.getServer(s.id), log))
           .then((srv) => pm.start(srv))
           .catch((e) => log(`[Panel] ${e.message}`));
       } catch (e) {
