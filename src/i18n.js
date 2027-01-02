@@ -31,6 +31,8 @@ export const messages = {
     panel_ready: 'Gestionnaire Minecraft prêt : {url}',
     panel_exposed: "⚠ Panel ouvert sur le réseau et aucun compte n'existe encore : crée vite le compte propriétaire depuis ce PC.",
     shutting_down: 'Arrêt des serveurs Minecraft en cours (Ctrl+C à nouveau pour forcer)...',
+    panel_stopping: "Le panel est en train de s'arrêter.",
+    port_in_use: "Le port {port} est déjà utilisé par un autre programme : ferme-le, ou change PORT dans panel-config.cmd, puis relance le panel.",
     // Mise à jour du panel
     update_check_failed: 'Impossible de chercher les mises à jour : {error}',
     update_failed: "La mise à jour a échoué, l'ancienne version est toujours en place : {error}",
@@ -210,6 +212,8 @@ export const messages = {
     panel_ready: 'Minecraft panel ready: {url}',
     panel_exposed: '⚠ Panel open on the network and no account exists yet: create the owner account from this PC right away.',
     shutting_down: 'Stopping Minecraft servers (press Ctrl+C again to force)...',
+    panel_stopping: 'The panel is stopping.',
+    port_in_use: 'Port {port} is already used by another program: close it, or change PORT in panel-config.cmd, then start the panel again.',
     // Panel update
     update_check_failed: 'Could not check for updates: {error}',
     update_failed: 'The update failed, the previous version is still in place: {error}',
