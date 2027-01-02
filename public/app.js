@@ -716,7 +716,7 @@ async function renderPackSetup(modId, packName) {
 
 // ---------- Vue serveur ----------
 /** Paper a des plugins, pas des mods : texte adapté quand il existe. */
-const PLUGIN_TEXTS = ['find', 'findPh', 'findNone', 'installed', 'mustStop', 'filterPh', 'count', 'uploaded', 'none', 'noMatch', 'deleted', 'restartHint'];
+const PLUGIN_TEXTS = ['updBackup', 'find', 'findPh', 'findNone', 'installed', 'mustStop', 'filterPh', 'count', 'uploaded', 'none', 'noMatch', 'deleted', 'restartHint'];
 const hasPlugins = (s) => s?.software?.type === 'paper';
 function tm(s, key, params) {
   if (!hasPlugins(s)) return t(key, params);
@@ -1251,6 +1251,7 @@ async function loadMods(id) {
   const dis = data.running ? 'disabled' : '';
   box.innerHTML = `
     <div id="pack-card"></div>
+    <div id="mod-updates"></div>
     <div id="catalog"></div>
     ${data.running ? `<div class="warn-box">${tm(srv, 'mods.mustStop')}</div>` : ''}
     <div class="row" style="margin-bottom:12px">
@@ -1270,6 +1271,7 @@ async function loadMods(id) {
   renderPackCard(state.servers.get(id));
   if (catalog.id !== id) Object.assign(catalog, CATALOG_EMPTY, { id });
   renderCatalog();
+  if (can('mods')) renderModUpdates(id);
 
   $('#mod-find')?.addEventListener('click', () => {
     catalog.open = !catalog.open;
@@ -1442,6 +1444,100 @@ async function searchCatalog(more = false) {
   renderCatalog();
 }
 
+/** Contenu d'un plan d'installation ou de mise à jour : fichiers, dépendances et avertissements. */
+function planHtml(plan) {
+  const updates = plan.files.filter((f) => f.from);
+  const [first, ...deps] = updates.length ? [null, ...plan.files.filter((f) => !f.from)] : plan.files;
+  const names = (list) => `<b>${list.map(esc).join(', ')}</b>`;
+  const players = plan.files.filter((f) => f.forPlayers).map((f) => f.name);
+  const item = (f) => `${esc(f.name)} <span class="muted">${f.from ? `${esc(f.from)} → ` : ''}${esc(f.version || '')} · ${fmtSize(f.size)}</span>`;
+  const list = (files) => `<ul>${files.map((f) => `<li>${item(f)}</li>`).join('')}</ul>`;
+  const lines = [];
+  if (updates.length) lines.push(`${t('mods.planUpdates')}${list(updates)}`);
+  if (first) lines.push(`${t('mods.planMain')} ${item(first)}`);
+  if (deps.length) lines.push(`${t('mods.planDeps')}${list(deps)}`);
+  if (plan.enable.length) lines.push(t('mods.planEnable', { names: names(plan.enable) }));
+  if (players.length) lines.push(t(updates.length ? 'mods.planPlayersUpdate' : 'mods.planPlayers', { names: names(players) }));
+  const warn = [];
+  if (plan.missing.length) {
+    warn.push(`${t(plan.files.length ? 'mods.planMissing' : 'mods.planManual')}<ul>${plan.missing.map((m) => `<li>${m.url ? link(m.url, m.name) : esc(m.name)}</li>`).join('')}</ul>`);
+  }
+  if (plan.conflicts.length) warn.push(t('mods.planConflicts', { names: names(plan.conflicts) }));
+  return `${lines.map((l) => `<div>${l}</div>`).join('')}
+    ${warn.length ? `<div class="warn-box">${warn.map((l) => `<div>${l}</div>`).join('')}</div>` : ''}`;
+}
+
+/** Nouvelles versions des mods ou plugins installés, et retour à celles d'avant la dernière mise à jour. */
+async function renderModUpdates(id, fresh = false) {
+  const box = $('#mod-updates');
+  const srv = state.servers.get(id);
+  if (!box || !modsView.mods.length) return;
+  const here = () => box.isConnected && state.view.id === id;
+  const card = (html) => (box.innerHTML = `<div class="card" style="margin-bottom:16px">${html}</div>`);
+  const checkButton = `<button class="btn sm" id="upd-check">${t('up.check')}</button>`;
+  const bindCheck = () => $('#upd-check', box)?.addEventListener('click', () => renderModUpdates(id, true));
+  card(`<span class="small muted">${t('up.checking')}</span>`);
+  let info;
+  try {
+    info = await api(`/servers/${id}/mods/updates${fresh ? '?fresh=1' : ''}`);
+  } catch (e) {
+    if (!here()) return;
+    card(`<div class="row"><span class="small err" style="flex:1">${esc(e.message)}</span>${checkButton}</div>`);
+    return bindCheck();
+  }
+  if (!here()) return;
+  const { updates, unknown, tracked, last } = info;
+  if (!tracked && !last) {
+    box.innerHTML = '';
+    return;
+  }
+  const dis = modsView.running ? 'disabled' : '';
+  card(`<div class="row"><b style="flex:1;min-width:180px">${updates.length ? t('mods.updCount', { n: updates.length }) : t('mods.updNone')}</b>
+      ${updates.length ? `<button class="btn primary" data-update="">${t('mods.updAll')}</button>` : checkButton}</div>
+    ${updates.map((u) => `<div class="row upd-row"><span style="flex:1;min-width:180px">${esc(u.name)} <span class="small muted">${esc(u.from)} → ${esc(u.to)}</span></span>
+      ${updates.length > 1 ? `<button class="btn sm" data-update="${esc(u.fileName)}">${t('up.button')}</button>` : ''}</div>`).join('')}
+    <div class="catalog-plan" id="upd-plan"></div>
+    ${unknown.length ? `<details class="small muted" style="margin-top:10px"><summary>${t('mods.updUnknown', { n: unknown.length })}</summary>${unknown.map(esc).join(', ')}</details>` : ''}
+    ${last ? `<div class="small muted" style="margin-top:10px">${t('mods.updLast', { date: fmtDate(last.date), names: last.items.map((i) => esc(i.name)).join(', ') })}
+      <button class="btn sm" id="upd-rollback" ${dis}>${t('mods.updRollback')}</button></div>` : ''}`);
+  bindCheck();
+  box.querySelectorAll('[data-update]').forEach((b) => b.addEventListener('click', () => showUpdatePlan(id, b.dataset.update)));
+  $('#upd-rollback', box)?.addEventListener('click', async (e) => {
+    const list = last.items.map((i) => `${i.name} ${i.to} → ${i.from}`).join('\n');
+    if (!confirm(t('mods.updRollbackConfirm', { list }))) return;
+    e.target.disabled = true;
+    const r = await act(() => api(`/servers/${id}/mods/rollback`, { method: 'POST' }), t('mods.updRolledBack'));
+    if (!r) e.target.disabled = false;
+    else if (here()) loadMods(id);
+  });
+
+  async function showUpdatePlan(server, file) {
+    const plan = $('#upd-plan', box);
+    const body = file ? { file } : {};
+    plan.innerHTML = `<p class="small muted">${t('mods.planLoading')}</p>`;
+    let p;
+    try {
+      p = await api(`/servers/${server}/mods/update-plan${file ? `?file=${encodeURIComponent(file)}` : ''}`);
+    } catch (e) {
+      plan.innerHTML = `<div class="err-box">${esc(e.message)}</div>`;
+      return;
+    }
+    plan.innerHTML = `${planHtml(p)}<div class="small muted">${tm(srv, 'mods.updBackup')}</div>
+      ${modsView.running ? `<div class="warn-box">${tm(srv, 'mods.mustStop')}</div>` : ''}
+      <button class="btn primary sm" id="upd-confirm" ${dis}>${t('mods.planConfirm')}</button>`;
+    $('#upd-confirm', plan).addEventListener('click', async (e) => {
+      e.target.disabled = true;
+      e.target.textContent = t('mods.updRunning');
+      const r = await act(() => api(`/servers/${server}/mods/update`, { method: 'POST', body }));
+      if (r) {
+        toast(t('mods.updDone', { names: r.updated.join(', ') }) + (r.java ? ' ' + t('mods.newJava', { v: r.java }) : ''));
+        if (r.java) srv.recommendedJava = r.java;
+      }
+      if (state.view.name === 'server' && state.view.id === server && state.view.tab === 'mods') loadMods(server);
+    });
+  }
+}
+
 /** Ce qui sera installé (le mod, ses dépendances, les avertissements), avec le bouton pour confirmer. */
 async function showPlan(project) {
   const { id, source } = catalog;
@@ -1457,23 +1553,9 @@ async function showPlan(project) {
     return show(`<div class="err-box">${esc(e.message)}</div>`);
   }
   if (!box()) return;
-  const [first, ...deps] = plan.files;
-  const names = (list) => `<b>${list.map(esc).join(', ')}</b>`;
-  const players = plan.files.filter((f) => f.forPlayers).map((f) => f.name);
-  const item = (f) => `${esc(f.name)} <span class="muted">${esc(f.version || '')} · ${fmtSize(f.size)}</span>`;
-  const lines = [];
-  if (first) lines.push(`${t('mods.planMain')} ${item(first)}`);
-  if (deps.length) lines.push(`${t('mods.planDeps')}<ul>${deps.map((f) => `<li>${item(f)}</li>`).join('')}</ul>`);
-  if (plan.enable.length) lines.push(t('mods.planEnable', { names: names(plan.enable) }));
-  if (players.length) lines.push(t('mods.planPlayers', { names: names(players) }));
-  const warn = [];
-  if (plan.missing.length) {
-    warn.push(`${t(first ? 'mods.planMissing' : 'mods.planManual')}<ul>${plan.missing.map((m) => `<li>${m.url ? link(m.url, m.name) : esc(m.name)}</li>`).join('')}</ul>`);
-  }
-  if (plan.conflicts.length) warn.push(t('mods.planConflicts', { names: names(plan.conflicts) }));
+  const first = plan.files[0];
   const srv = state.servers.get(id);
-  show(`${lines.map((l) => `<div>${l}</div>`).join('')}
-    ${warn.length ? `<div class="warn-box">${warn.map((l) => `<div>${l}</div>`).join('')}</div>` : ''}
+  show(`${planHtml(plan)}
     ${first && modsView.running ? `<div class="warn-box">${tm(srv, 'mods.mustStop')}</div>` : ''}
     ${first ? `<button class="btn primary sm" data-confirm ${modsView.running || catalog.busy ? 'disabled' : ''}>${t('mods.planConfirm')}</button>` : ''}`);
   $('[data-confirm]', box())?.addEventListener('click', async (e) => {
@@ -1877,14 +1959,14 @@ async function tabBackups(s) {
     box.innerHTML = `
       <div class="row" style="margin-bottom:14px">
         <button class="btn primary" id="new-backup">${t('bk.now')}</button>
-        <span class="muted small">${t('bk.hint', { folder: '<code>world.before-restore</code>' })}</span>
+        <span class="muted small">${t(hasPlugins(s) ? 'bk.hintPlugins' : 'bk.hint', { folder: '<code>world.before-restore</code>', plugins: '<code>plugins.before-restore</code>' })}</span>
       </div>
       ${list.length ? `<table><thead><tr><th>${t('bk.name')}</th><th>${t('bk.date')}</th><th>${t('bk.size')}</th><th></th></tr></thead><tbody>${list
         .map(
-          (b) => `<tr><td>${b.auto ? '⏱' : b.full ? '⬆' : '👤'} ${esc(b.name)}${b.full ? ` <span class="tag" title="${esc(t('bk.fullTitle'))}">${t('bk.full')}</span>` : ''}</td><td>${fmtDate(b.date)}</td><td>${fmtSize(b.size)}</td>
+          (b) => `<tr><td>${b.auto ? '⏱' : b.full || b.beforeMods ? '⬆' : '👤'} ${esc(b.name)}${b.full ? ` <span class="tag" title="${esc(t('bk.fullTitle'))}">${t('bk.full')}</span>` : ''}${b.beforeMods ? ` <span class="tag">${t('bk.beforeMods')}</span>` : ''}${b.plugins ? ` <span class="tag">${t('bk.withPlugins')}</span>` : ''}</td><td>${fmtDate(b.date)}</td><td>${fmtSize(b.size)}</td>
           <td class="row" style="justify-content:flex-end">
             <a class="btn sm" href="/api/servers/${esc(s.id)}/backups/${encodeURIComponent(b.name)}/download">${t('bk.download')}</a>
-            <button class="btn sm" data-restore="${esc(b.name)}">${t('bk.restore')}</button>
+            <button class="btn sm" data-restore="${esc(b.name)}" data-plugins="${b.plugins}">${t('bk.restore')}</button>
             <button class="btn sm danger" data-del="${esc(b.name)}">${t('common.delete')}</button></td></tr>`,
         )
         .join('')}</tbody></table>` : `<p class="muted">${t('bk.none')}</p>`}`;
@@ -1897,7 +1979,8 @@ async function tabBackups(s) {
     box.querySelectorAll('[data-restore]').forEach((b) =>
       b.addEventListener('click', async () => {
         if (!confirm(t('bk.restoreConfirm', { name: b.dataset.restore }))) return;
-        await act(() => api(`/servers/${s.id}/backups/${encodeURIComponent(b.dataset.restore)}/restore`, { method: 'POST' }), t('bk.restored'));
+        const plugins = b.dataset.plugins === 'true' && confirm(t('bk.restorePlugins'));
+        await act(() => api(`/servers/${s.id}/backups/${encodeURIComponent(b.dataset.restore)}/restore`, { method: 'POST', body: { plugins } }), t('bk.restored'));
         if (b.dataset.restore.startsWith('update-')) refreshServers().then(render); // version du modpack changée
         else load();
       }),

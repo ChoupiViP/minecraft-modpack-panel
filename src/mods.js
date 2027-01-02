@@ -304,6 +304,31 @@ export async function requiredJava(file, server) {
   return java;
 }
 
+/**
+ * Remet les anciens fichiers de `oldDir` à la place des nouveaux ([{ oldFile, newFile }]). Un mod supprimé depuis
+ * la mise à jour n'est pas remis. Renvoie les éléments remis en place.
+ */
+export async function restoreOldJars(server, items, oldDir, trash) {
+  const moves = new Moves();
+  const done = [];
+  try {
+    for (const it of items) {
+      const base = it.newFile.replace(/\.disabled$/i, '');
+      const current = [base, `${base}.disabled`].find((f) => fs.existsSync(safeFile(server, f)));
+      const old = path.join(oldDir, it.oldFile);
+      if (!current || !fs.existsSync(old)) continue;
+      const suffix = current === base ? '' : '.disabled';
+      await moves.move(safeFile(server, current), path.join(trash, current));
+      await moves.move(old, safeFile(server, it.oldFile.replace(/\.disabled$/i, '') + suffix));
+      done.push(it);
+    }
+  } catch (e) {
+    await moves.undo();
+    throw e;
+  }
+  return done;
+}
+
 const hashes = new Map(); // "chemin|taille|mtime" -> empreinte
 
 /** Comme listMods, avec l'empreinte sha1 de chaque fichier (mémorisée : un gros modpack pèse plusieurs centaines de Mo). */
@@ -320,12 +345,12 @@ export async function listHashedMods(server) {
 }
 
 /**
- * Ajoute des .jar déjà téléchargés ([{ file, fileName }], le mod demandé en premier puis ses dépendances) et
+ * Ajoute des .jar déjà téléchargés ([{ file, fileName, replaces }], le mod demandé en premier puis ses dépendances) et
  * réactive les fichiers `enable`. Un mod déjà présent sous un autre nom de fichier n'est pas ajouté en double.
+ * `replaces` : ancien fichier, rangé dans `oldDir` ; le nouveau reste désactivé s'il l'était.
  * En cas d'erreur, le dossier retrouve son état d'avant.
  */
-export async function installJars(server, jars, enable = []) {
-  ensureStopped(server);
+export async function installJars(server, jars, enable = [], oldDir = null) {
   const dir = modsDir(server);
   await fsp.mkdir(dir, { recursive: true });
   const present = await listMods(server);
@@ -337,19 +362,26 @@ export async function installJars(server, jars, enable = []) {
     for (const [i, jar] of jars.entries()) {
       const meta = await readMeta(jar.file, await fsp.stat(jar.file), hasPlugins(server));
       if (meta.unreadable) throw err('mod_not_jar', {}, 400);
-      const dest = safeFile(server, jar.fileName);
+      safeFile(server, jar.fileName); // refuse un nom dangereux avant de toucher à quoi que ce soit
+      const old = jar.replaces && present.find((m) => m.fileName === jar.replaces);
+      if (old) {
+        present.splice(present.indexOf(old), 1);
+        if (byId.get(old.modId?.toLowerCase()) === old) byId.delete(old.modId.toLowerCase());
+        await moves.move(safeFile(server, old.fileName), path.join(oldDir, old.fileName));
+      }
       const twin =
         byId.get(meta.modId?.toLowerCase()) ||
         present.find((m) => m.fileName.toLowerCase().replace(/\.disabled$/, '') === jar.fileName.toLowerCase());
       if (twin) {
-        if (i === 0) throw err('mod_already', { name: twin.name || twin.fileName }, 409);
+        if (i === 0 || old) throw err('mod_already', { name: twin.name || twin.fileName }, 409);
         if (!twin.enabled) toEnable.add(twin.fileName);
         continue;
       }
-      const mod = { ...meta, fileName: jar.fileName, enabled: true };
+      const enabled = old?.enabled !== false;
+      const mod = { ...meta, fileName: enabled ? jar.fileName : `${jar.fileName}.disabled`, enabled };
       if (meta.modId) byId.set(meta.modId.toLowerCase(), mod);
       present.push(mod);
-      await moves.move(jar.file, dest);
+      await moves.move(jar.file, safeFile(server, mod.fileName));
       added.push(mod.name || mod.fileName);
     }
     for (const f of toEnable) await moves.move(safeFile(server, f), path.join(dir, f.replace(/\.disabled$/i, '')));

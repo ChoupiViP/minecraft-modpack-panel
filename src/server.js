@@ -21,6 +21,7 @@ import { getPlayers, playerAction } from './players.js';
 import { startStats, stopStats, statsEvents, systemInfo, tpsCommand } from './stats.js';
 import { listMods, stillMissing, setModEnabled, deleteMod, addMod, disableClientMods } from './mods.js';
 import { searchCatalog, planInstall, publicPlan, installProject } from './catalog.js';
+import { listUpdates, planUpdate, updateMods, rollbackMods, publicLastUpdate } from './mod-updates.js';
 import { normalizeSchedules, nextRun, startScheduler } from './scheduler.js';
 import * as files from './files.js';
 import { listCrashes, latestCrash } from './crashes.js';
@@ -538,6 +539,20 @@ app.get('/api/servers/:id/mods/search', wrap(async (req, res) => {
 app.get('/api/servers/:id/mods/plan', wrap(async (req, res) => {
   res.json(publicPlan(await planInstall(serverOr404(req), { source: String(req.query.source), project: String(req.query.project) })));
 }));
+app.get('/api/servers/:id/mods/updates', wrap(async (req, res) => {
+  const s = serverOr404(req);
+  res.json({ ...(await listUpdates(s, { fresh: req.query.fresh === '1' })), last: publicLastUpdate(s) });
+}));
+// Sans fichier précisé : tout ce qui a une nouvelle version
+app.get('/api/servers/:id/mods/update-plan', wrap(async (req, res) => {
+  res.json(publicPlan(await planUpdate(serverOr404(req), req.query.file ? String(req.query.file) : null)));
+}));
+app.post('/api/servers/:id/mods/update', wrap(async (req, res) => {
+  res.json(await updateMods(serverOr404(req), req.body?.file ? String(req.body.file) : null));
+}));
+app.post('/api/servers/:id/mods/rollback', wrap(async (req, res) => {
+  res.json({ restored: await rollbackMods(serverOr404(req)) });
+}));
 app.post('/api/servers/:id/mods/install', wrap(async (req, res) => {
   res.status(201).json(await installProject(serverOr404(req), { source: String(req.body?.source), project: String(req.body?.project) }));
 }));
@@ -622,7 +637,7 @@ app.post('/api/servers/:id/backups', wrap(async (req, res) => {
   res.json({ name: await backups.createBackup(serverOr404(req)) });
 }));
 app.post('/api/servers/:id/backups/:name/restore', wrap(async (req, res) => {
-  await backups.restoreBackup(serverOr404(req), req.params.name);
+  await backups.restoreBackup(serverOr404(req), req.params.name, { plugins: req.body?.plugins !== false });
   res.json({ ok: true });
 }));
 app.delete('/api/servers/:id/backups/:name', wrap(async (req, res) => {

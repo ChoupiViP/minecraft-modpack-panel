@@ -9,11 +9,21 @@ import { extractZip, setProperties, Moves } from './util.js';
 import { levelName as readLevel, loadPack, savePack, forgetPack } from './pack-files.js';
 import { t, err } from './i18n.js';
 
-const NAME_RE = /^(auto|manual|manuel|update)-[\w.-]+\.zip$/; // "manuel" : anciennes sauvegardes
+const NAME_RE = /^(auto|manual|manuel|update|mods)-[\w.-]+\.zip$/; // "manuel" : anciennes sauvegardes
 
 /** Sauvegarde du serveur entier (avant une mise à jour du modpack), et pas seulement du monde. */
 const isFull = (name) => name.startsWith('update-');
 const KEEP_FULL = 3;
+/** Sauvegarde faite avant la mise à jour de mods ou de plugins. */
+const isBeforeMods = (name) => name.startsWith('mods-');
+const KEEP_MODS = 3;
+/** Sauvegarde qui contient aussi le dossier plugins (Paper). */
+const hasPlugins = (name) => name.endsWith('-plugins.zip');
+const PLUGINS = 'plugins';
+// Recréés par Paper ou par le plugin, et parfois énormes : jamais sauvegardés
+const PLUGIN_CACHES = ['.paper-remapped', 'dynmap/web/tiles'];
+// Dans l'archive : fichiers de plugins qui n'ont pas pu être lus, à ne pas perdre en restaurant
+const SKIPPED_LIST = 'panel-skipped.json';
 // Fiche du serveur enregistrée à côté d'une sauvegarde complète
 const PACK_FIELDS = ['pack', 'mcVersion', 'loader', 'missingMods', 'missingChecked', 'javaPath'];
 const infoPath = (file) => file.replace(/\.zip$/, '.json');
@@ -43,7 +53,7 @@ export async function listBackups(id) {
   const list = await Promise.all(
     names.map(async (name) => {
       const st = await fsp.stat(path.join(dir, name));
-      return { name, size: st.size, date: st.mtime.toISOString(), auto: name.startsWith('auto-'), full: isFull(name) };
+      return { name, size: st.size, date: st.mtime.toISOString(), auto: name.startsWith('auto-'), full: isFull(name), beforeMods: isBeforeMods(name), plugins: hasPlugins(name) };
     }),
   );
   return list.sort((a, b) => b.date.localeCompare(a.date));
@@ -85,17 +95,51 @@ export async function createFullBackup(server) {
   return name;
 }
 
-export async function createBackup(server, { auto = false } = {}) {
+/**
+ * Copie le dossier plugins à part avant de l'archiver : les plugins y écrivent pendant la sauvegarde, et sous Windows
+ * une base de données ouverte ne se lit pas toujours. Renvoie les chemins laissés de côté.
+ */
+async function stagePlugins(server, dest) {
+  const skipped = [];
+  const copy = async (rel) => {
+    const src = path.join(server.dir, PLUGINS, rel);
+    await fsp.mkdir(path.join(dest, rel), { recursive: true });
+    for (const e of await fsp.readdir(src, { withFileTypes: true })) {
+      const p = rel ? `${rel}/${e.name}` : e.name;
+      if (PLUGIN_CACHES.includes(p)) {
+        if (!p.startsWith('.')) skipped.push(p);
+      } else if (e.isDirectory()) await copy(p);
+      else {
+        try {
+          await fsp.copyFile(path.join(src, e.name), path.join(dest, p));
+        } catch (err2) {
+          if (err2.code === 'ENOENT') continue; // supprimé entre-temps
+          if (!['EBUSY', 'EPERM', 'EACCES'].includes(err2.code)) throw err2;
+          await fsp.rm(path.join(dest, p), { force: true });
+          skipped.push(p);
+        }
+      }
+    }
+  };
+  await copy('');
+  return skipped;
+}
+
+export const hasWorld = (server) => fs.existsSync(path.join(server.dir, levelName(server)));
+
+/** Sauvegarde le monde, et les plugins avec leurs données sur Paper. `kind` : 'manual', 'auto' ou 'mods' (avant une mise à jour). */
+export async function createBackup(server, { kind = 'manual' } = {}) {
   const inst = getInstance(server.id);
   if (inst.backupInProgress) throw err('backup_in_progress', {}, 409);
   const level = levelName(server);
-  const worldDir = path.join(server.dir, level);
-  if (!fs.existsSync(worldDir)) throw err('no_world', { level }, 409);
+  if (!hasWorld(server)) throw err('no_world', { level }, 409);
 
   inst.backupInProgress = true;
   const running = inst.status === 'running' && inst.proc;
   const stamp = timestamp();
-  const name = `${auto ? 'auto' : 'manual'}-${stamp}.zip`;
+  const plugins = server.software?.type === 'paper' && fs.existsSync(path.join(server.dir, PLUGINS));
+  const name = `${kind}-${stamp}${plugins ? '-plugins' : ''}.zip`;
+  const staged = path.join(TMP_DIR, `${server.id}.plugins`);
   const dest = path.join(backupDir(server.id), name);
   await fsp.mkdir(path.dirname(dest), { recursive: true });
 
@@ -108,7 +152,21 @@ export async function createBackup(server, { auto = false } = {}) {
       sendCommand(server.id, 'save-all flush');
       await saved.catch(() => inst.log(t('backup_no_confirm')));
     }
-    await zipDirs(server.dir, worldDirs(level), dest);
+    let skipped = [];
+    if (plugins) {
+      await fsp.rm(staged, { recursive: true, force: true });
+      skipped = await stagePlugins(server, staged);
+      const locked = skipped.filter((p) => !PLUGIN_CACHES.includes(p));
+      if (locked.length) inst.log(t('backup_plugins_skipped', { files: locked.join(', ') }));
+    }
+    await zipDirs(server.dir, worldDirs(level), dest, (archive) => {
+      if (!plugins) return;
+      archive.directory(staged, PLUGINS, (entry) => {
+        if (/\.(jar|zip|gz)(\.disabled)?$/i.test(entry.name)) entry.store = true;
+        return entry;
+      });
+      if (skipped.length) archive.append(JSON.stringify(skipped), { name: SKIPPED_LIST });
+    });
     const size = (await fsp.stat(dest)).size;
     inst.log(t('backup_done', { size: (size / 1048576).toFixed(1) }));
   } catch (e) {
@@ -118,19 +176,21 @@ export async function createBackup(server, { auto = false } = {}) {
     throw e;
   } finally {
     if (running && inst.proc) sendCommand(server.id, 'save-on');
+    await fsp.rm(staged, { recursive: true, force: true }).catch(() => {});
     inst.backupInProgress = false;
     inst.lastAutoBackup = Date.now();
   }
-  if (auto) await prune(server);
+  if (kind !== 'manual') await prune(server);
   return name;
 }
 
-function zipDirs(root, dirs, dest) {
+function zipDirs(root, dirs, dest, addMore) {
   return writeZip(dest, (archive) => {
     for (const d of dirs.filter((name) => fs.existsSync(path.join(root, name)))) {
       // session.lock est verrouillé par le serveur sous Windows
       archive.glob('**/*', { cwd: path.join(root, d), dot: true, ignore: ['session.lock'] }, { prefix: d });
     }
+    addMore(archive);
   });
 }
 
@@ -170,8 +230,8 @@ function tryWriteZip(dest, addFiles) {
 
 async function prune(server) {
   const keep = Math.max(1, Number(server.autoBackup?.keep) || 10);
-  const autos = (await listBackups(server.id)).filter((b) => b.auto);
-  for (const b of autos.slice(keep)) {
+  const all = await listBackups(server.id);
+  for (const b of [...all.filter((x) => x.auto).slice(keep), ...all.filter((x) => x.beforeMods).slice(KEEP_MODS)]) {
     await fsp.rm(path.join(backupDir(server.id), b.name), { force: true });
   }
 }
@@ -198,7 +258,7 @@ async function restoreFull(server, file, keepWorld) {
       if (!SKIPPED_RE.test(name)) await moves.move(path.join(server.dir, name), path.join(old, name));
     }
     for (const name of await fsp.readdir(next)) await moves.move(path.join(next, name), path.join(server.dir, name));
-    updateServer(server.id, { ...info, lastUpdate: null, updateError: null, updating: null });
+    updateServer(server.id, { ...info, lastUpdate: null, lastModUpdate: null, updateError: null, updating: null });
   } catch (e) {
     await moves.undo();
     throw e;
@@ -215,17 +275,21 @@ async function restoreFull(server, file, keepWorld) {
   await fsp.rm(work, { recursive: true, force: true }).catch(() => {});
 }
 
-/** Remplace les dossiers du monde présents dans la sauvegarde ; en cas d'erreur, le monde actuel est remis en place. */
-async function restoreWorld(server, file, level) {
+/** Remplace les dossiers du monde (et les plugins, si demandé) présents dans la sauvegarde ; en cas d'erreur, le monde actuel est remis en place. */
+async function restoreWorld(server, file, level, withPlugins) {
   const work = path.join(TMP_DIR, `${server.id}.restore`);
   await fsp.rm(work, { recursive: true, force: true });
   const moves = new Moves();
   try {
     await extractZip(file, work);
     await fsp.mkdir(server.dir, { recursive: true });
+    const skipped = JSON.parse(await fsp.readFile(path.join(work, SKIPPED_LIST), 'utf8').catch(() => '[]'));
+    await fsp.rm(path.join(work, SKIPPED_LIST), { force: true });
+    const plugins = hasPlugins(path.basename(file)) && fs.existsSync(path.join(work, PLUGINS));
+    if (plugins && !withPlugins) await fsp.rm(path.join(work, PLUGINS), { recursive: true });
     const found = worldDirs(level).filter((d) => fs.existsSync(path.join(work, d)));
     // Monde renommé depuis la sauvegarde (level-name) : on remet ce qu'elle contient
-    for (const name of found.length ? found : await fsp.readdir(work)) {
+    for (const name of found.length ? [...found, ...(plugins && withPlugins ? [PLUGINS] : [])] : await fsp.readdir(work)) {
       const current = path.join(server.dir, name);
       if (fs.existsSync(current)) {
         await fsp.rm(`${current}.before-restore`, { recursive: true, force: true });
@@ -233,6 +297,12 @@ async function restoreWorld(server, file, level) {
       }
       await moves.move(path.join(work, name), current);
     }
+    if (!plugins || !withPlugins) return;
+    for (const p of skipped) {
+      const src = path.join(server.dir, `${PLUGINS}.before-restore`, p);
+      if (fs.existsSync(src)) await fsp.cp(src, path.join(server.dir, PLUGINS, p), { recursive: true });
+    }
+    updateServer(server.id, { lastModUpdate: null }); // les anciens fichiers ne correspondent plus
   } catch (e) {
     await moves.undo();
     throw e;
@@ -245,7 +315,7 @@ async function restoreWorld(server, file, level) {
  * Restaure une sauvegarde : le monde, ou tout le serveur si elle est complète.
  * L'ancien monde est conservé sous "<monde>.before-restore".
  */
-export async function restoreBackup(server, name, { keepWorld = true } = {}) {
+export async function restoreBackup(server, name, { keepWorld = true, plugins = true } = {}) {
   const inst = getInstance(server.id);
   if (inst.proc || isBusy(server.id)) throw err('stop_before_restore', {}, 409);
   const file = backupPath(server.id, name);
@@ -259,7 +329,7 @@ export async function restoreBackup(server, name, { keepWorld = true } = {}) {
       inst.log(t('restore_done', { folder: `${level}.before-restore` }));
       return;
     }
-    await restoreWorld(server, file, level);
+    await restoreWorld(server, file, level, plugins);
     inst.log(t('restore_done', { folder: `${level}.before-restore` }));
   } finally {
     inst.setStatus('stopped');
@@ -277,7 +347,7 @@ export function startScheduler() {
       const intervalMs = Math.max(0.25, Number(cfg.intervalHours) || 6) * 3_600_000;
       const last = Math.max(inst.lastAutoBackup || 0, inst.startedAt || 0);
       if (Date.now() - last < intervalMs) continue;
-      createBackup(server, { auto: true }).catch(() => {});
+      createBackup(server, { kind: 'auto' }).catch(() => {});
     }
   }, 60_000).unref();
 }

@@ -97,7 +97,7 @@ async function execute(server, schedule, action) {
       break;
     case 'backup':
       inst.log(t('sched_ran', { task: label }));
-      await createBackup(server, { auto: true });
+      await createBackup(server, { kind: 'auto' });
       break;
     case 'command':
       if (!running) return skip();
