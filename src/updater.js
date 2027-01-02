@@ -222,7 +222,7 @@ export async function updatePack(server, { fileId, version }) {
     ok = true;
   } catch (e) {
     updateServer(server.id, { updating: null, updateError: e.message });
-    log(t('update_failed', { error: e.message }));
+    log(t('pack_update_failed', { error: e.message }));
   } finally {
     await fsp.rm(work, { recursive: true, force: true }).catch(() => {});
     inst.setStatus('stopped');
