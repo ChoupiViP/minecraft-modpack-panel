@@ -204,6 +204,12 @@ async function renderSettings() {
         <button type="button" class="btn" id="discord-test" ${settings.discordWebhook ? '' : 'disabled'}>${t('settings.test')}</button>
       </div>
     </form>
+    ${state.servers.size ? `<h2>${t('dc.perServer')}</h2>
+    <p class="muted small">${t('dc.perServerHelp')}</p>
+    <div class="card form"><table>${[...state.servers.values()]
+      .map((s) => `<tr><td><b>${esc(s.name)}</b><div class="muted small">${t('dc.mode.' + s.discord.mode)} · ${t(s.discord.bot ? 'dc.botYes' : 'dc.botNo')}</div></td>
+        <td style="text-align:right">${can('config') ? `<button class="btn" data-discord="${esc(s.id)}">${t('dc.edit')}</button>` : ''}</td></tr>`)
+      .join('')}</table></div>` : ''}
     <h2>${t('settings.autostart')}</h2>
     <div class="card form">
       <p class="muted small" style="margin-top:0">${settings.autostart.supported ? t('settings.autostartHelp') : t('settings.autostartUnsupported')}</p>
@@ -232,6 +238,9 @@ async function renderSettings() {
     else if (ok) renderSettings();
   });
   $('#discord-test').addEventListener('click', () => act(() => api('/notify/test', { method: 'POST' }), t('settings.testSent')));
+  main.querySelectorAll('[data-discord]').forEach((b) =>
+    b.addEventListener('click', () => navigate({ name: 'server', id: b.dataset.discord, tab: 'discord' })),
+  );
   $('#autostart-toggle')?.addEventListener('click', async () => {
     const ok = await act(() => api('/autostart', { method: 'POST', body: { enabled: !settings.autostart.enabled } }));
     if (ok) renderSettings();
@@ -730,8 +739,8 @@ function tm(s, key, params) {
 function renderServer() {
   const s = state.servers.get(state.view.id);
   const tab = state.view.tab || 'console';
-  const tabs = ['console', 'players', 'perf', 'mods', 'files', 'schedules', 'settings', 'backups'].filter(
-    (k) => (k !== 'mods' || s.software?.type !== 'vanilla') && (k !== 'files' || can('files')) && (k !== 'settings' || can('config') || can('delete')),
+  const tabs = ['console', 'players', 'perf', 'mods', 'files', 'schedules', 'settings', 'discord', 'backups'].filter(
+    (k) => (k !== 'mods' || s.software?.type !== 'vanilla') && (k !== 'files' || can('files')) && (k !== 'discord' || can('config')) && (k !== 'settings' || can('config') || can('delete')),
   );
   main.innerHTML = `
     <div class="server-head">
@@ -765,6 +774,7 @@ function renderServer() {
     files: tabFiles,
     schedules: tabSchedules,
     settings: tabSettings,
+    discord: tabDiscord,
     backups: tabBackups,
     properties: tabProperties,
   };
@@ -1950,6 +1960,65 @@ async function tabSettings(s) {
       navigate({ name: 'home' });
     }
   });
+}
+
+// --- Onglet Discord : notifications et bot, pour ce serveur seulement ---
+async function tabDiscord(s) {
+  const box = $('#tab-content');
+  box.innerHTML = `<p class="muted">${t('common.loading')}</p>`;
+  let d;
+  try {
+    d = await api(`/servers/${s.id}/discord`);
+  } catch (e) {
+    return toast(e.message, true);
+  }
+  if (state.view.id !== s.id || state.view.tab !== 'discord' || !box.isConnected) return;
+  box.innerHTML = `
+    <form class="form" id="dc-form">
+      <h2 style="margin-top:0">${t('settings.discord')}</h2>
+      ${['panel', 'own', 'off']
+        .map((m) => `<label class="check"><input type="radio" name="mode" value="${m}" ${d.mode === m ? 'checked' : ''}> ${t('dc.mode.' + m)}</label>`)
+        .join('')}
+      <p class="muted small" data-mode="panel">${t(d.panelWebhook ? 'dc.panelOn' : 'dc.panelOff')}</p>
+      <p class="muted small" data-mode="off">${t('dc.offHelp')}</p>
+      <div data-mode="own">
+        <label class="field"><span>${t('settings.webhook')}</span>
+          <input name="webhook" value="${esc(d.webhook)}" placeholder="https://discord.com/api/webhooks/…" autocomplete="off">
+          <span class="small muted">${t(d.panelWebhook ? 'dc.webhookHelp' : 'dc.webhookNone')}</span>
+        </label>
+        <div class="field"><span class="small muted">${t('settings.events')}</span>
+          ${Object.keys(d.events)
+            .map((k) => `<label class="check" style="margin:4px 0"><input type="checkbox" data-ev="${k}" ${d.events[k] ? 'checked' : ''}> ${t('dc.ev.' + k)}</label>`)
+            .join('')}
+        </div>
+      </div>
+      <h2>${t('bot.title')}</h2>
+      <label class="check" style="margin-bottom:4px"><input type="checkbox" name="bot" ${d.bot ? 'checked' : ''} ${can('panel') ? '' : 'disabled'}> ${t('dc.bot')}</label>
+      <p class="muted small" style="margin-top:0">${t('dc.botHelp')}${can('panel') ? '' : ` ${t('dc.botPerm')}`}</p>
+      <div class="row">
+        <button class="btn primary">${t('common.save')}</button>
+        <button type="button" class="btn" id="dc-test" ${d.canTest ? '' : 'disabled'}>${t('settings.test')}</button>
+      </div>
+    </form>`;
+  const form = $('#dc-form');
+  const showMode = () => form.querySelectorAll('[data-mode]').forEach((el) => el.classList.toggle('hidden', el.dataset.mode !== form.mode.value));
+  showMode();
+  form.addEventListener('input', () => {
+    showMode();
+    $('#dc-test').disabled = true; // le test utilise le réglage enregistré
+  });
+  form.addEventListener('submit', async (e) => {
+    e.preventDefault();
+    const body = { mode: form.mode.value, webhook: form.webhook.value };
+    body.events = Object.fromEntries([...form.querySelectorAll('[data-ev]')].map((c) => [c.dataset.ev, c.checked]));
+    if (can('panel')) body.bot = form.bot.checked;
+    let saved;
+    if (!(await act(async () => (saved = await api(`/servers/${s.id}/discord`, { method: 'PUT', body })), t('dc.saved')))) return;
+    const current = state.servers.get(s.id);
+    if (current) current.discord = { mode: saved.mode, bot: saved.bot };
+    if (state.view.id === s.id && state.view.tab === 'discord') tabDiscord(s);
+  });
+  $('#dc-test').addEventListener('click', () => act(() => api(`/servers/${s.id}/discord/test`, { method: 'POST' }), t('settings.testSent')));
 }
 
 // --- Onglet sauvegardes ---

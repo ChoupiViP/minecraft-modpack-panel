@@ -1,6 +1,6 @@
 // Notifications Discord (webhook) : serveur en ligne / arrêté / crash, joueurs, sauvegarde ratée.
 import { events, getInstance } from './process-manager.js';
-import { getSettings, getServer } from './store.js';
+import { getSettings, getServer, updateServer } from './store.js';
 import { latestCrash } from './crashes.js';
 import { t, err } from './i18n.js';
 
@@ -25,17 +25,56 @@ async function post(webhook, description, kind) {
   }
 }
 
-/** Envoie une notification si le webhook est configuré et l'événement activé (file d'attente séquentielle). */
-function notify(kind, description) {
-  const { discordWebhook, discordEvents } = getSettings();
-  if (!discordWebhook || !{ ...DEFAULT_EVENTS, ...discordEvents }[kind]) return;
-  queue = queue.then(() => post(discordWebhook, description, kind)).catch((e) => console.warn(`[Discord] ${e.message}`));
+// Réglage d'un serveur (server.discord) : 'panel' = comme les paramètres du panel, 'own' = réglage propre, 'off' = aucune notification.
+// bot : le bot Discord voit et contrôle ce serveur (voir botlink.js).
+export const DISCORD_MODES = ['panel', 'own', 'off'];
+const DEFAULT_SERVER_DISCORD = { mode: 'panel', webhook: '', events: {}, bot: true };
+
+export const serverDiscord = (server) => ({ ...DEFAULT_SERVER_DISCORD, ...server.discord });
+
+/** Nouvelle valeur masquée renvoyée par l'interface = undefined (inchangée). */
+export function cleanWebhook(value) {
+  if (typeof value !== 'string' || value.startsWith('••')) return undefined;
+  const url = value.trim();
+  if (url && !WEBHOOK_RE.test(url)) throw err('webhook_invalid', {}, 400);
+  return url;
+}
+export const cleanEvents = (events) => Object.fromEntries(EVENT_TYPES.map((k) => [k, Boolean(events[k])]));
+
+export function updateServerDiscord(server, { mode, webhook, events, bot }) {
+  const next = serverDiscord(server);
+  if (mode !== undefined) {
+    if (!DISCORD_MODES.includes(mode)) throw err('discord_mode_invalid', {}, 400);
+    next.mode = mode;
+  }
+  next.webhook = cleanWebhook(webhook) ?? next.webhook;
+  if (events && typeof events === 'object') next.events = cleanEvents(events);
+  if (typeof bot === 'boolean') next.bot = bot;
+  updateServer(server.id, { discord: next });
 }
 
-export async function sendTest() {
-  const { discordWebhook } = getSettings();
-  if (!discordWebhook) throw err('webhook_missing', {}, 400);
-  await post(discordWebhook, t('notify_test'), 'test');
+/** Webhook et événements qui s'appliquent à ce serveur. */
+export function notifyTarget(server) {
+  const { discordWebhook = '', discordEvents } = getSettings();
+  const { mode, webhook, events } = serverDiscord(server);
+  if (mode === 'off') return { webhook: '', events: {} };
+  // Réglage propre sans webhook : même salon que le panel, mais ses propres événements
+  if (mode === 'own') return { webhook: webhook || discordWebhook, events: { ...DEFAULT_EVENTS, ...events } };
+  return { webhook: discordWebhook, events: { ...DEFAULT_EVENTS, ...discordEvents } };
+}
+
+/** Envoie une notification si un webhook s'applique à ce serveur et que l'événement est activé (file d'attente séquentielle). */
+function notify(server, kind, description) {
+  const { webhook, events: wanted } = notifyTarget(server);
+  if (!webhook || !wanted[kind]) return;
+  queue = queue.then(() => post(webhook, description, kind)).catch((e) => console.warn(`[Discord] ${e.message}`));
+}
+
+/** Message de test : webhook du panel, ou celui qui s'applique à un serveur. */
+export async function sendTest(server) {
+  const webhook = server ? notifyTarget(server).webhook : getSettings().discordWebhook;
+  if (!webhook) throw err('webhook_missing', {}, 400);
+  await post(webhook, server ? t('notify_test_server', { server: server.name }) : t('notify_test'), 'test');
 }
 
 const lastStatus = new Map();
@@ -48,8 +87,8 @@ export function startNotifications() {
     const server = getServer(id);
     if (!server) return;
     const name = server.name;
-    if (status === 'running' && prev === 'starting') notify('online', t('notify_online', { server: name }));
-    else if (status === 'stopped' && prev === 'stopping') notify('offline', t('notify_offline', { server: name }));
+    if (status === 'running' && prev === 'starting') notify(server, 'online', t('notify_online', { server: name }));
+    else if (status === 'stopped' && prev === 'stopping') notify(server, 'offline', t('notify_offline', { server: name }));
     else if (status === 'crashed') {
       let detail = '';
       try {
@@ -59,15 +98,15 @@ export function startNotifications() {
       } catch {
         /* pas de crash report lisible */
       }
-      notify('crash', t('notify_crash', { server: name }) + detail);
+      notify(server, 'crash', t('notify_crash', { server: name }) + detail);
     }
   });
   events.on('player', ({ id, name, joined }) => {
     const server = getServer(id);
-    if (server) notify('players', t(joined ? 'notify_join' : 'notify_leave', { player: name, server: server.name }));
+    if (server) notify(server, 'players', t(joined ? 'notify_join' : 'notify_leave', { player: name, server: server.name }));
   });
   events.on('backup-failed', ({ id, error }) => {
     const server = getServer(id);
-    if (server) notify('backupFailed', t('notify_backup_failed', { server: server.name, error }));
+    if (server) notify(server, 'backupFailed', t('notify_backup_failed', { server: server.name, error }));
   });
 }

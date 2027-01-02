@@ -9,10 +9,11 @@ import crypto from 'node:crypto';
 import { spawn, execFileSync } from 'node:child_process';
 import { Readable } from 'node:stream';
 import { pipeline } from 'node:stream/promises';
-import { DATA_DIR, getSettings, updateSettings, listServers } from './store.js';
+import { DATA_DIR, getSettings, updateSettings, listServers, getServer } from './store.js';
 import { lineSplitter } from './util.js';
 import { err } from './i18n.js';
 import { hasAccounts } from './users.js';
+import { serverDiscord } from './notify.js';
 
 const BOT_CONFIG_FILE = path.join(DATA_DIR, 'bot.json');
 const CF_DIR = path.join(DATA_DIR, 'cloudflared');
@@ -117,6 +118,12 @@ export function botRouteAllowed(method, url) {
   return BOT_ROUTES.some(([m, re]) => m === method && re.test(p));
 }
 
+/** Le bot voit-il ce serveur ? Réglé serveur par serveur (onglet Discord). */
+export function botCanSee(serverId) {
+  const server = getServer(serverId);
+  return Boolean(server) && serverDiscord(server).bot;
+}
+
 // ---------- Configuration du bot (bot.json) ----------
 export const DEFAULT_BOT_CONFIG = {
   language: 'fr',
@@ -169,8 +176,24 @@ export function sanitizeBotConfig(patch, serverIds) {
   return out;
 }
 
-export function updateBotConfig(patch) {
-  const next = { ...getBotConfig(), ...sanitizeBotConfig(patch, listServers().map((s) => s.id)) };
+const splitChannels = (map, keep) => Object.fromEntries(Object.entries(map).filter(([id]) => keep(id)));
+
+/** Configuration envoyée au bot : sans le salon de chat des serveurs qui lui sont cachés. */
+export function botConfigForBot(config = getBotConfig()) {
+  return { ...config, chatChannels: splitChannels(config.chatChannels, botCanSee) };
+}
+
+export function updateBotConfig(patch, { fromBot = false } = {}) {
+  const before = getBotConfig();
+  const clean = sanitizeBotConfig(patch, listServers().map((s) => s.id));
+  // Le bot ne connaît pas les serveurs cachés : leur salon de chat est gardé pour le jour où ils redeviennent visibles
+  if (fromBot && clean.chatChannels) {
+    clean.chatChannels = {
+      ...splitChannels(clean.chatChannels, botCanSee),
+      ...splitChannels(before.chatChannels, (id) => getServer(id) && !botCanSee(id)),
+    };
+  }
+  const next = { ...before, ...clean };
   const tmp = BOT_CONFIG_FILE + '.tmp';
   fs.writeFileSync(tmp, JSON.stringify(next, null, 2));
   fs.renameSync(tmp, BOT_CONFIG_FILE);

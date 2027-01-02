@@ -25,7 +25,7 @@ Un panel web léger, auto-hébergé, pour créer et gérer des **serveurs Minecr
 - **Tâches planifiées** : redémarrage chaque nuit avec annonces aux joueurs (5 min et 1 min avant), démarrage, arrêt, sauvegarde ou commande programmés selon les jours de la semaine.
 - **Gestionnaire de fichiers** : parcourir le dossier du serveur, modifier les configs (`.toml`, `.json`, `.cfg`…) dans le navigateur, envoyer, télécharger et supprimer des fichiers.
 - **Crash reports** : quand un serveur plante, le panel affiche la cause, les mods suspects et les dépendances manquantes, avec un lien vers le rapport complet.
-- **Notifications Discord** (webhook) : serveur en ligne ou arrêté, crash avec mods suspects, joueurs qui se connectent ou se déconnectent, sauvegardes ratées.
+- **Notifications Discord** (webhook) : serveur en ligne ou arrêté, crash avec mods suspects, joueurs qui se connectent ou se déconnectent, sauvegardes ratées. Un réglage commun, ou un salon et des choix propres à chaque serveur (onglet **Discord** du serveur).
 - **Bot Discord** ([minecraft-modpack-panel-bot](https://github.com/ChoupiViP/minecraft-modpack-panel-bot)) : message de statut en direct, `/start`, `/stop`, console à distance et chat Minecraft ↔ Discord. Le panel lui donne une clé à accès limité et peut ouvrir un tunnel Cloudflare gratuit pour que le bot soit hébergé ailleurs (Render…).
 - **Comptes et droits** : invite d'autres gestionnaires avec un lien et choisis, serveur par serveur, ce que chacun peut faire.
 - **Sécurité** : double authentification, blocage après trop d'essais ratés et journal d'activité (qui a fait quoi, et depuis quelle adresse).
@@ -135,6 +135,7 @@ Le bot [minecraft-modpack-panel-bot](https://github.com/ChoupiViP/minecraft-modp
   - Sans domaine, le tunnel reçoit une adresse temporaire `trycloudflare.com` qui change à chaque démarrage (le bot est prévenu automatiquement).
   - Avec ton propre domaine (DNS géré par Cloudflare, gratuit) : crée un tunnel dans **Cloudflare Zero Trust → Networks → Tunnels** avec un nom d'hôte public comme `panel.exemple.fr` vers `http://localhost:8080`, puis colle le token du tunnel et l'adresse dans le panel. L'adresse ne change plus jamais.
 - Le panel envoie son adresse actuelle au bot toutes les 5 minutes, ce qui garde aussi éveillé un service Render gratuit. Les réglages du bot (salons, rôles, chat) sont enregistrés par le panel dans `data/bot.json`.
+- **Serveur par serveur** : dans l'onglet **Discord** d'un serveur, décoche « Le bot Discord voit et contrôle ce serveur » pour le cacher au bot (statut, commandes et chat).
 
 L'installation complète est décrite dans le README du bot.
 
