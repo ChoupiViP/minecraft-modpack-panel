@@ -14,8 +14,8 @@ if errorlevel 1 (
 if not exist "node_modules\" call npm ci --omit=dev --no-audit --no-fund
 if exist "panel-config.cmd" call "panel-config.cmd"
 set "PANEL_OPEN_BROWSER=1"
-echo Le panel tourne dans cette fenetre : la fermer arrete le panel et les serveurs.
-echo The panel runs in this window: closing it stops the panel and the servers.
-echo.
-rem Une seule ligne : ce fichier peut etre remplace par une mise a jour pendant que le panel tourne.
-(node src\server.js || pause) & exit /b
+echo Demarrage du panel... Cette fenetre se ferme toute seule.
+echo Starting the panel... This window closes by itself.
+rem Le panel tourne ensuite sans fenetre. Pour l'arreter : Parametres, Arreter le panel.
+rem S'il ne demarre pas, son journal (data\panel.log) s'ouvre.
+node src\start.js

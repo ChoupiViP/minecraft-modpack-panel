@@ -25,7 +25,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/) and the p
 
 ### Changed
 - `PANEL_PASSWORD` no longer enables HTTP Basic authentication: accounts replace it. It is now only a setup code to create the owner account remotely.
-- Closing the panel's console window on Windows now stops the Minecraft servers cleanly.
+- On Windows, the shortcut now runs the panel in the background, without a console window. Double-clicking it again opens the page of the running panel. **Settings → Stop the panel** (owner only) stops the panel and its servers cleanly; its messages go to `data/panel.log`.
 
 ## [0.4.0] - 2026-11-13
 

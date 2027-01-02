@@ -118,7 +118,7 @@ test('démarrage du panel de test', async () => {
       s.close(() => resolve(p));
     });
   });
-  const env = { ...process.env, PORT: String(port), HOST: '127.0.0.1', PANEL_DATA_DIR: dataDir, NODE_OPTIONS: `--import ${pathToFileURL(mock)}` };
+  const env = { ...process.env, PORT: String(port), HOST: '127.0.0.1', PANEL_DATA_DIR: dataDir, PANEL_BACKGROUND: '1', NODE_OPTIONS: `--import ${pathToFileURL(mock)}` };
   delete env.NODE_TEST_CONTEXT;
   panel = spawn(process.execPath, ['src/server.js'], { cwd: root, env, stdio: ['ignore', 'pipe', 'pipe'] });
   for (const s of [panel.stdout, panel.stderr]) s.on('data', (d) => (output += d));

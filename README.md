@@ -61,7 +61,7 @@ The script installs Node.js if needed (with winget, otherwise the official insta
 
 Already downloaded the folder (ZIP or `git clone`)? Double-click **`install-windows.cmd`**: same thing, in place.
 
-Then double-click the shortcut: the page opens in your browser. To **update**, see [Updating](#updating).
+Then double-click the shortcut: the page opens in your browser. The panel runs in the background, without a window, and keeps running when you close the page; the shortcut opens it again. To stop the panel and its servers, use **Settings → Stop the panel**. Its messages are in `data/panel.log`, which opens by itself if the panel cannot start. To **update**, see [Updating](#updating).
 
 ## Updating
 
@@ -212,6 +212,7 @@ test/                   automated tests (node:test)
 data/                   servers, backups, Java, settings, accounts (created at runtime, git-ignored)
 install.ps1             Windows installer (Node.js, dependencies, shortcuts)
 start-panel.cmd         Windows launcher (used by the shortcut)
+src/start.js            starts the panel in the background, or opens it if it is already running
 ```
 
 ## Contributing

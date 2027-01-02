@@ -210,6 +210,10 @@ async function renderSettings() {
           <button class="btn ${settings.autostart.enabled ? '' : 'primary'}" id="autostart-toggle">${settings.autostart.enabled ? t('settings.autostartDisable') : t('settings.autostartEnable')}</button></div>`
         : ''}
     </div>
+    ${isOwner()
+      ? `<h2>${t('stop.title')}</h2><div class="card form"><p class="muted small" style="margin-top:0">${t('stop.help')}</p>
+        <button class="btn danger" id="panel-stop">${t('stop.title')}</button></div>`
+      : ''}
     <h2>${t('bot.title')}</h2>
     <div class="card form" id="bot-card"><p class="muted">${t('common.loading')}</p></div>
     <h2>${t('java.title')}</h2>
@@ -230,7 +234,33 @@ async function renderSettings() {
     const ok = await act(() => api('/autostart', { method: 'POST', body: { enabled: !settings.autostart.enabled } }));
     if (ok) renderSettings();
   });
+  $('#panel-stop')?.addEventListener('click', stopPanel);
   bindJavaButtons(main);
+}
+
+// ---------- Arrêt du panel ----------
+/** Serveurs allumés et nombre de joueurs, pour les demandes de confirmation. */
+function runningServers() {
+  const on = [...state.servers.values()].filter((s) => ['starting', 'running'].includes(s.runtime.status));
+  return { n: on.length, players: on.reduce((n, s) => n + s.runtime.players.length, 0) };
+}
+
+async function stopPanel() {
+  const on = runningServers();
+  if (!confirm(on.n ? t('stop.confirmServers', on) : t('stop.confirm'))) return;
+  if (!(await act(() => api('/shutdown', { method: 'POST' })))) return;
+  document.body.classList.add('auth'); // plus rien à utiliser : barre latérale masquée
+  const show = (title, help) => (main.innerHTML = `<div class="auth-box"><h1>${title}</h1><p class="muted">${help}</p></div>`);
+  show(t('stop.title'), t('stop.stopping'));
+  for (let stopped = false; ; ) {
+    await new Promise((r) => setTimeout(r, 1500));
+    const up = await fetch('/api/auth/status').then((r) => r.ok, () => false);
+    if (up && stopped) return location.reload(); // panel relancé
+    if (!up && !stopped) {
+      stopped = true;
+      show(t('stop.done'), t('stop.doneHelp'));
+    }
+  }
 }
 
 // ---------- Mise à jour du panel ----------
@@ -270,9 +300,8 @@ async function renderUpdateCard(fresh = false) {
     renderUpdateCard(true);
   });
   $('#update-install')?.addEventListener('click', async (e) => {
-    const on = [...state.servers.values()].filter((s) => ['starting', 'running'].includes(s.runtime.status));
-    const players = on.reduce((n, s) => n + s.runtime.players.length, 0);
-    if (!confirm(on.length ? t('update.confirmServers', { n: on.length, players }) : t('update.confirm'))) return;
+    const on = runningServers();
+    if (!confirm(on.n ? t('update.confirmServers', on) : t('update.confirm'))) return;
     e.target.disabled = true;
     if (await act(() => api('/update', { method: 'POST' }))) followUpdate();
     else renderUpdateCard();

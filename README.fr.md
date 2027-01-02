@@ -51,7 +51,7 @@ Le script installe Node.js si besoin (via winget, sinon l'installeur officiel), 
 
 Tu as déjà téléchargé le dossier (ZIP ou `git clone`) ? Double-clique sur **`install-windows.cmd`** : même chose, sur place.
 
-Ensuite, double-clique sur le raccourci : la page s'ouvre dans ton navigateur. Pour **mettre à jour**, voir [Mise à jour](#mise-à-jour).
+Ensuite, double-clique sur le raccourci : la page s'ouvre dans ton navigateur. Le panel tourne en arrière-plan, sans fenêtre, et continue quand tu fermes la page ; le raccourci la rouvre. Pour arrêter le panel et ses serveurs, utilise **Paramètres → Arrêter le panel**. Ses messages sont dans `data/panel.log`, qui s'ouvre tout seul si le panel ne démarre pas. Pour **mettre à jour**, voir [Mise à jour](#mise-à-jour).
 
 ## Mise à jour
 

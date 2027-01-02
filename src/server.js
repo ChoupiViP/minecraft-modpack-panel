@@ -268,13 +268,22 @@ app.post('/api/update', wrap(async (req, res) => {
 
 /** Une installation, une restauration, une sauvegarde ou un téléchargement de Java ne doit pas être interrompu. */
 function assertIdle() {
+  if (shuttingDown) throw err('panel_stopping', {}, 409);
   const busy = pm.allInstances().some((i) => i.status === 'installing' || i.status === 'restoring' || i.backupInProgress);
   if (busy || javaJobs().length) throw err('update_busy', {}, 409);
 }
 
+// ---------- Arrêt du panel (propriétaire seulement) : il tourne sans fenêtre à fermer ----------
+app.post('/api/shutdown', wrap(async (req, res) => {
+  if (update.updateStatus().stage) throw err('update_running', {}, 409);
+  assertIdle();
+  res.status(202).json({ ok: true });
+  shutdown('panel');
+}));
+
 /** Arrête les serveurs (en notant ceux à relancer après), puis le tunnel et l'interface web. */
 async function stopEverything() {
-  pm.blockStarts();
+  pm.blockStarts('update_running');
   const running = pm.allInstances().filter((i) => i.proc);
   update.saveResume(running.filter((i) => !i.stopRequested).map((i) => i.id));
   const withPlayers = running.filter((i) => i.status === 'running' && i.players.size);
@@ -679,6 +688,10 @@ botlink.startBotLink(PORT);
 // Listes de mods manquants créées avant le tri serveur / joueurs (hors ligne : nouvel essai au prochain démarrage)
 for (const s of store.listServers()) refreshMissingMods(s).catch(() => {});
 
+httpServer.on('error', (e) => {
+  console.error(e.code === 'EADDRINUSE' ? t('port_in_use', { port: PORT }) : e.message);
+  process.exit(1);
+});
 httpServer.listen(PORT, HOST, () => {
   console.log(t('panel_ready', { url: `http://${HOST === '0.0.0.0' ? 'localhost' : HOST}:${PORT}` }));
   if (!users.hasAccounts()) console.log(t('setup_hint', { url: `http://localhost:${PORT}` }));
@@ -694,8 +707,9 @@ async function shutdown(signal) {
   if (shuttingDown) return signal === 'SIGINT' ? process.exit(1) : undefined;
   shuttingDown = true;
   console.log(t('shutting_down'));
+  pm.blockStarts('panel_stopping');
   botlink.stopBotLink();
-  await pm.stopAll();
+  await pm.stopAll(signal === 'panel' ? 120_000 : 60_000);
   stopStats();
   process.exit(0);
 }

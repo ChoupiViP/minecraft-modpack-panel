@@ -31,6 +31,8 @@ async function supervise() {
       child = spawn(process.execPath, [...process.execArgv, ...process.argv.slice(1)], {
         env: { ...process.env, ...env, PANEL_CHILD: '1' },
         stdio: ['inherit', 'inherit', 'inherit', 'ipc'],
+        // Lancé sans fenêtre par start.js : l'enfant ne doit pas en ouvrir une. Avec une fenêtre, il doit la partager (Ctrl+C).
+        windowsHide: Boolean(process.env.PANEL_BACKGROUND),
       });
       const timer = afterUpdate && setTimeout(() => !ready && child.kill('SIGKILL'), READY_TIMEOUT_MS);
       child.on('message', (m) => {

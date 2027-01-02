@@ -12,10 +12,10 @@ events.setMaxListeners(100);
 const MAX_LOG_LINES = 2000;
 const BUSY = new Set(['installing', 'starting', 'running', 'stopping', 'restoring']);
 
-/** Mise à jour du panel en cours : plus aucun serveur ne doit démarrer. */
-let startsBlocked = false;
-export function blockStarts() {
-  startsBlocked = true;
+/** Mise à jour ou arrêt du panel en cours : plus aucun serveur ne doit démarrer. `reason` : code du message d'erreur. */
+let startsBlocked = null;
+export function blockStarts(reason) {
+  startsBlocked = reason;
 }
 
 class Instance {
@@ -97,7 +97,7 @@ export function isBusy(id) {
 }
 
 export function start(server) {
-  if (startsBlocked) throw err('update_running', {}, 409);
+  if (startsBlocked) throw err(startsBlocked, {}, 409);
   const inst = getInstance(server.id);
   if (inst.proc || BUSY.has(inst.status)) throw err('already_busy', { status: inst.status }, 409);
   if (!server.installed) throw err('not_installed', {}, 409);

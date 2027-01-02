@@ -66,7 +66,7 @@ function New-Shortcut($path, $target, $dir, $icon) {
   $lnk = $shell.CreateShortcut($path)
   $lnk.TargetPath = $target
   $lnk.WorkingDirectory = $dir
-  $lnk.WindowStyle = 7 # fenêtre réduite : le panel tourne en arrière-plan, la page s'ouvre dans le navigateur
+  $lnk.WindowStyle = 7 # fenêtre réduite le temps du démarrage : le panel tourne ensuite sans fenêtre
   $lnk.Description = $AppName
   if ($icon) { $lnk.IconLocation = "$icon,0" }
   $lnk.Save()
@@ -97,7 +97,7 @@ if ($env:PANEL_LOCAL_INSTALL -eq '1') {
   $running = $false
   try { $running = [bool](Get-NetTCPConnection -LocalPort 8080 -State Listen -ErrorAction SilentlyContinue) } catch {}
   if ($update -and $running) {
-    Warn (T 'Le panel semble ouvert : ferme sa fenêtre avant de continuer.' 'The panel seems to be running: close its window before continuing.')
+    Warn (T 'Le panel semble ouvert : arrête-le avant de continuer (Paramètres > Arrêter le panel, ou ferme sa fenêtre noire si elle est affichée).' 'The panel seems to be running: stop it before continuing (Settings > Stop the panel, or close its black window if there is one).')
     if ($env:PANEL_NONINTERACTIVE -ne '1') { Read-Host "    $(T 'Appuie sur Entrée pour continuer' 'Press Enter to continue')" | Out-Null }
   }
   $tmp = Join-Path $env:TEMP ("mcpanel-" + [guid]::NewGuid().ToString('N'))
@@ -155,6 +155,7 @@ Info (T "« $AppName » ajouté au Bureau et au menu Démarrer." "`"$AppName`" a
 Write-Host "`n  $(T 'Installation terminée !' 'Setup complete!')" -ForegroundColor Green
 Info (T "Double-clique sur « $AppName » : la page s'ouvre dans ton navigateur et te demande de créer le compte propriétaire." "Double-click `"$AppName`": the page opens in your browser and asks you to create the owner account.")
 Info (T 'Pour mettre à jour plus tard : Paramètres > Mise à jour du panel.' 'To update later: Settings > Panel update.')
+Info (T "Le panel tourne sans fenêtre. Pour l'arrêter : Paramètres > Arrêter le panel." 'The panel runs without a window. To stop it: Settings > Stop the panel.')
 if (Ask (T 'Lancer le panel maintenant ?' 'Start the panel now?') $true) {
   Start-Process -FilePath $launcher -WorkingDirectory $Dir -WindowStyle Minimized
 }
